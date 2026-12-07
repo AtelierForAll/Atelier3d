@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Atelier 3D — Open-Source Garment Studio</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">Atelier 3D</span>
+        <span class="brand-tag">NeDO WebGPU</span>
+      </div>
+
+      <div class="toolbar-group">
+        <select id="preset-select" title="Starter garment">
+          <option value="dress" selected>Bodice + A-Line Dress</option>
+          <option value="top">Classic Top</option>
+        </select>
+        <button id="btn-save-proj" class="btn" title="Save .atelier.json">Save</button>
+        <button id="btn-load-proj" class="btn" title="Load .atelier.json">Load</button>
+        <input id="proj-file-input" type="file" accept=".json,.atelier.json" hidden />
+        <button id="btn-import-svg" class="btn">Import SVG</button>
+        <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" hidden />
+        <button id="btn-export-svg" class="btn">Export SVG</button>
+      </div>
+
+      <div class="toolbar-group segmented" id="tool-group">
+        <button class="btn active" data-tool="select" title="Select & Edit (V)">Select</button>
+        <button class="btn" data-tool="draw" title="Draw New Panel (P)">Draw</button>
+        <button class="btn" data-tool="seam" title="Sew Edges (S)">Seam</button>
+      </div>
+
+      <div class="toolbar-group">
+        <button id="btn-mirror" class="btn" title="Mirror selected panel">Mirror</button>
+        <button id="btn-fit2d" class="btn" title="Fit 2D view">Fit 2D</button>
+      </div>
+
+      <div class="toolbar-spacer"></div>
+
+      <div class="toolbar-group">
+        <select id="avatar-select" title="Full-body avatar">
+          <option value="female" selected>Avatar: Female</option>
+          <option value="male">Avatar: Male</option>
+          <option value="hidden">Avatar: Hidden</option>
+        </select>
+        <select id="quality-select" title="Cloth mesh & solver quality">
+          <option value="fast">Fast (3.0cm · 16it)</option>
+          <option value="studio" selected>Studio (2.2cm · 24it)</option>
+          <option value="high">High (1.8cm · 28it)</option>
+        </select>
+        <button id="btn-grab3d" class="btn" title="Drag cloth in 3D · Shift+Click to Pin">Grab 3D</button>
+        <button id="btn-heatmap" class="btn" title="Fit / Tension Heatmap (Blue=Loose, Green=Fit, Red=Tight)">Fit Map</button>
+        <button id="btn-snapshot" class="btn" title="Save Studio PNG Snapshot">PNG</button>
+        <button id="btn-sim-toggle" class="btn primary">Pause</button>
+        <button id="btn-sim-reset" class="btn">Reset</button>
+        <button id="btn-turntable" class="btn">Spin</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="pane pane-2d">
+        <div class="pane-header">
+          <span>2D Pattern Drafting</span>
+          <span class="pane-hint" id="hint-2d">Drag points to reshape · Double-click edge to add point</span>
+        </div>
+        <div id="pattern-editor-host" class="pane-body"></div>
+      </section>
+
+      <section class="pane pane-3d">
+        <div class="pane-header">
+          <span>3D Dress Form &amp; Live Simulation</span>
+          <span class="pane-stats" id="stats-3d">Initializing WebGPU…</span>
+        </div>
+        <div class="pane-body">
+          <canvas id="viewport-3d"></canvas>
+          <div id="gpu-error" class="gpu-error" hidden></div>
+        </div>
+      </section>
+
+      <aside class="pane pane-inspector">
+        <div class="pane-header">
+          <span>Avatar &amp; Fabric</span>
+        </div>
+        <div class="pane-body inspector-scroll">
+          <div id="avatar-panel-host" style="margin-bottom: 14px;"></div>
+          <div id="fabric-panel-host"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
