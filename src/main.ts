@@ -168,7 +168,14 @@ async function main(): Promise<void> {
   }
 
   let avatarGender: AvatarGender = initialProject.avatarGender ?? 'female';
-  let measurements: AvatarMeasurements = initialProject.measurements ?? getDefaultMeasurements(avatarGender);
+  const measurementsByGender: Record<AvatarGender, AvatarMeasurements> = {
+    female: getDefaultMeasurements('female'),
+    male: getDefaultMeasurements('male'),
+  };
+  if (initialProject.measurements) {
+    measurementsByGender[avatarGender] = { ...initialProject.measurements };
+  }
+  let measurements: AvatarMeasurements = measurementsByGender[avatarGender];
 
   let device: GPUDevice | null = null;
   let shaders: NedoShaderBundle | null = null;
@@ -361,10 +368,14 @@ async function main(): Promise<void> {
     activeTabId = tabId;
     const proj = getProject();
     avatarGender = proj.avatarGender ?? 'female';
-    measurements = proj.measurements ?? getDefaultMeasurements(avatarGender);
+    measurements = proj.measurements
+      ? { ...proj.measurements }
+      : { ...measurementsByGender[avatarGender] };
+    measurementsByGender[avatarGender] = { ...measurements };
     avatarSelect.value = viewport?.showDressForm === false ? 'hidden' : avatarGender;
     viewport?.rebuildAvatarMesh(avatarGender, measurements);
     syncUI();
+    scheduleAutosave();
     requestAnimationFrame(() => editor2d.fitToView());
     rebuildSimulation({ startSim: proj.seams.length > 0 });
   }
@@ -412,6 +423,7 @@ async function main(): Promise<void> {
       switchTab(next.id);
     } else {
       renderTabs();
+      scheduleAutosave();
     }
   }
 
@@ -437,6 +449,7 @@ async function main(): Promise<void> {
   const avatarPanel = new AvatarPanel(avatarHost, {
     onChangeMeasurements(next) {
       measurements = next;
+      measurementsByGender[avatarGender] = { ...next };
       getProject().measurements = next;
       viewport?.rebuildAvatarMesh(avatarGender, measurements);
       avatarPanel.render(avatarGender, measurements);
@@ -444,6 +457,7 @@ async function main(): Promise<void> {
     },
     onResetMeasurements() {
       measurements = getDefaultMeasurements(avatarGender);
+      measurementsByGender[avatarGender] = { ...measurements };
       getProject().measurements = measurements;
       viewport?.rebuildAvatarMesh(avatarGender, measurements);
       avatarPanel.render(avatarGender, measurements);
@@ -696,6 +710,7 @@ async function main(): Promise<void> {
     project.selectedPanelId = clone.id;
     normalizePanelFabrics(project.panels, project.fabrics);
     syncUI();
+    editor2d.fitToView();
     scheduleAutosave();
     scheduleRemesh(80);
   }
@@ -744,6 +759,7 @@ async function main(): Promise<void> {
 
   // Studio Menu controls
   avatarSelect.addEventListener('change', () => {
+    closeMenus();
     if (!viewport) return;
     const val = avatarSelect.value;
     if (val === 'hidden') {
@@ -751,11 +767,15 @@ async function main(): Promise<void> {
     } else {
       const nextGender: AvatarGender = val === 'male' ? 'male' : 'female';
       const changedGender = nextGender !== avatarGender;
-      avatarGender = nextGender;
-      getProject().avatarGender = nextGender;
       if (changedGender) {
-        measurements = getDefaultMeasurements(nextGender);
+        measurementsByGender[avatarGender] = { ...measurements };
+        avatarGender = nextGender;
+        measurements = { ...measurementsByGender[nextGender] };
+        getProject().avatarGender = nextGender;
         getProject().measurements = measurements;
+      } else {
+        avatarGender = nextGender;
+        getProject().avatarGender = nextGender;
       }
       viewport.rebuildAvatarMesh(avatarGender, measurements);
       viewport.showDressForm = true;
@@ -767,6 +787,7 @@ async function main(): Promise<void> {
 
   const qualitySelect = document.getElementById('quality-select') as HTMLSelectElement;
   qualitySelect.addEventListener('change', () => {
+    closeMenus();
     qualityMode = qualitySelect.value as 'fast' | 'studio' | 'high';
     rebuildSimulation();
   });

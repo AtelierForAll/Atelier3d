@@ -54,6 +54,7 @@ interface VertexDrag {
   panelId: string;
   pointIndex: number;
   mirrorPointIndex: number | null;
+  symmetryAxisX: number;
   grabDX: number;
   grabDY: number;
   moved: boolean;
@@ -64,6 +65,7 @@ interface HandleDrag {
   panelId: string;
   pointIndex: number;
   mirrorPointIndex: number | null;
+  symmetryAxisX: number;
   which: 'in' | 'out';
   grabDX: number;
   grabDY: number;
@@ -928,11 +930,23 @@ export class PatternEditor2D {
   ): void {
     let hint: string;
     if (this.tool === 'draw') {
-      hint = `${this.draftPoints.length} points · Enter to close · Esc to cancel`;
+      hint = this.symmetryMode
+        ? `${this.draftPoints.length} pts · click fold axis or Enter to close · Esc`
+        : `${this.draftPoints.length} pts · click start or Enter to close · Esc`;
     } else if (this.tool === 'seam') {
-      hint = this.pendingSeam
-        ? 'click the second edge · Esc to cancel'
-        : 'click the first edge';
+      if (this.pendingSeam && this.pendingSeamB) {
+        const nA = this.pendingSeam.edges.length;
+        const nB = this.pendingSeamB.edges.length;
+        hint =
+          nA === nB
+            ? `${nA} ↔ ${nB} edges · Enter to sew · Esc`
+            : `${nA} A vs ${nB} B edges (match counts) · Esc`;
+      } else if (this.pendingSeam) {
+        const nA = this.pendingSeam.edges.length;
+        hint = `${nA} edge${nA > 1 ? 's' : ''} · click Panel B (Shift+Click multi) · Esc`;
+      } else {
+        hint = 'click Edge A (Shift+Click for multi-edge)';
+      }
     } else {
       hint = 'drag points · drag panel to move · dbl-click edge to add point';
     }
@@ -1069,6 +1083,20 @@ export class PatternEditor2D {
   private drawSelectedPanelOverlay(ctx: CanvasRenderingContext2D): void {
     const panel = this.getSelectedPanel();
     if (!panel) return;
+    if (this.symmetryMode && this.tool === 'select') {
+      const axisWorldX = panel.canvasOffset.x + this.panelSymmetryAxisX(panel);
+      const axisScreenX = this.worldToScreenX(axisWorldX);
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = 'rgba(180, 140, 255, 0.45)';
+      ctx.lineWidth = 1.1;
+      ctx.moveTo(axisScreenX, RULER_TOP);
+      ctx.lineTo(axisScreenX, this.cssHeight);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
     this.drawEdgeLengths(ctx, panel);
     this.drawVerticesAndHandles(ctx, panel);
   }
@@ -2150,6 +2178,7 @@ export class PatternEditor2D {
             mirrorPointIndex: this.symmetryMode
               ? this.findMirrorPointIndex(selected, handle.pointIndex)
               : null,
+            symmetryAxisX: this.panelSymmetryAxisX(selected),
             which: handle.which,
             grabDX: world.x - handleWorld.x,
             grabDY: world.y - handleWorld.y,
@@ -2175,6 +2204,7 @@ export class PatternEditor2D {
             mirrorPointIndex: this.symmetryMode
               ? this.findMirrorPointIndex(selected, vertexIndex)
               : null,
+            symmetryAxisX: this.panelSymmetryAxisX(selected),
             grabDX: world.x - pointWorld.x,
             grabDY: world.y - pointWorld.y,
             moved: false,
@@ -2291,6 +2321,9 @@ export class PatternEditor2D {
     const cx = roundCm((minX + maxX) * 0.5);
     const cy = roundCm((minY + maxY) * 0.5);
 
+    const halfHeightM = (maxY - minY) * 0.5 * 0.01;
+    // Keep top edge cleanly below the avatar's neck/chin (<= 0.34 m)
+    const placementY = Math.min(0.14, 0.34 - halfHeightM);
     const zLayer = 0.22 + (this.panels.length % 4) * 0.025;
     const panel: PatternPanel = {
       id: makeId('panel'),
@@ -2303,22 +2336,25 @@ export class PatternEditor2D {
       canvasOffset: { x: cx, y: cy },
       placement: {
         zone: 'front',
-        position: { x: 0, y: 0.14, z: zLayer },
+        position: { x: 0, y: placementY, z: zLayer },
         rotationY: 0,
         curvature: 0.18,
       },
     };
 
+    const wasFirstPanel = this.panels.length === 0;
     this.nextPanelNumber += 1;
     this.panels.push(panel);
     this.hasData = true;
     this.selectedPanelId = panel.id;
     this.draftPoints = [];
     this.pendingSeam = null;
+    this.pendingSeamB = null;
     this.hoverEdge = null;
 
     this.emitChange(true);
     this.callbacks.onSelectPanel(panel.id);
+    if (wasFirstPanel) this.fitToView();
     this.requestRender();
   }
 
@@ -2394,10 +2430,11 @@ export class PatternEditor2D {
     const panelB = this.findPanel(panelBId);
     if (!panelA || !panelB || edgesA.length === 0 || edgesB.length === 0) return;
 
-    const count = Math.max(edgesA.length, edgesB.length);
+    // Pair 1-to-1 up to the shorter list so mismatched counts never double-stitch a single edge
+    const count = Math.min(edgesA.length, edgesB.length);
     for (let k = 0; k < count; k += 1) {
-      const rawA = edgesA[Math.min(k, edgesA.length - 1)]!;
-      const rawB = edgesB[Math.min(k, edgesB.length - 1)]!;
+      const rawA = edgesA[k]!;
+      const rawB = edgesB[k]!;
       const edgeA = modIndex(rawA, panelA.points.length);
       const edgeB = modIndex(rawB, panelB.points.length);
       const existingIndex = this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB);
@@ -2528,8 +2565,7 @@ export class PatternEditor2D {
         if (this.drag.mirrorPointIndex !== null) {
           const mirror = panel.points[this.drag.mirrorPointIndex];
           if (mirror) {
-            const axisX = this.panelSymmetryAxisX(panel);
-            mirror.x = 2 * axisX - point.x;
+            mirror.x = 2 * this.drag.symmetryAxisX - point.x;
             mirror.y = point.y;
           }
         }

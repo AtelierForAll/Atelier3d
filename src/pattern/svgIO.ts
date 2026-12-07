@@ -1220,7 +1220,7 @@ export function exportPanelsToSvg(panels: PatternPanel[], seamAllowanceCm = 0): 
     const safeId = panel.id.replace(/[^A-Za-z0-9_.-]+/g, '-');
     lines.push(`  <g id="${escapeXml(safeId)}" data-fabric-id="${escapeXml(panel.fabricId)}">`);
     lines.push(
-      `    <path d="${d}" fill="#f8fafc" fill-opacity="0.55" stroke="#1f2937" stroke-width="0.12" stroke-linejoin="round" stroke-linecap="round"/>`,
+      `    <path d="${d}" data-name="${escapeXml(panel.name)}" fill="#f8fafc" fill-opacity="0.55" stroke="#1f2937" stroke-width="0.12" stroke-linejoin="round" stroke-linecap="round"/>`,
     );
 
     if (allowance > 0) {
