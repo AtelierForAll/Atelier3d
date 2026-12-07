@@ -702,7 +702,7 @@ async function main(): Promise<void> {
           friction: 0.65,
           enableDressForm: true,
           enableFloor: true,
-          animatedLimbs: isAnimated,
+          animatedLimbs: true,
           floorY: av.mesh.floorY * sc[3],
           bodyScales: sc,
           grabTarget: g.active ? [g.target[0], g.target[1], g.target[2], g.strength] : [0, 0, 0, 0],

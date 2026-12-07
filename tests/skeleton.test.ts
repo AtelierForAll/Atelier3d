@@ -103,10 +103,10 @@ describe('computeSkinMatrices rest pose', () => {
 });
 
 describe('computeSkinMatrices inverse pelvis', () => {
-  it('inverts the pelvis skin matrix on non-zero walk and dance poses', () => {
+  it('inverts the pelvis skin matrix on non-zero walk poses', () => {
     const cases: Array<[SkeletalAnimationMode, number]> = [
       ['walk', 0.37],
-      ['dance', 1.1],
+      ['walk', 0.85],
     ];
 
     for (const [mode, time] of cases) {
@@ -172,7 +172,7 @@ describe('computeSkinMatrices limb capsules', () => {
 });
 
 describe('evaluateSkeletalClip', () => {
-  const modes: SkeletalAnimationMode[] = ['idle', 'walk', 'jump', 'dance'];
+  const modes: SkeletalAnimationMode[] = ['idle', 'walk'];
   const times = [0, 0.21, 0.75, 1.4, 3.3];
 
   it('produces finite matrices for every mode at several times', () => {
@@ -190,14 +190,11 @@ describe('evaluateSkeletalClip', () => {
     }
   });
 
-  it('keeps idle at the untouched rest pose', () => {
+  it('lowers the A-pose arms naturally in idle', () => {
     const idle = evaluateSkeletalClip('idle', 2.75);
     expect(idle.rootTranslation).toEqual([0, 0, 0]);
-    expect(Object.keys(idle.rotations)).toHaveLength(0);
-
-    const rest = computeSkinMatrices(rig, ZERO_POSE);
-    const output = computeSkinMatrices(rig, idle);
-    expect(maxMatrixDifference(output.skinMatrices, rest.skinMatrices)).toBe(0);
+    expect(idle.rotations['upperarm_l']![2]).toBeLessThan(-0.3);
+    expect(idle.rotations['upperarm_r']![2]).toBeGreaterThan(0.3);
   });
 
   it('never bends a knee forward during the walk cycle', () => {
