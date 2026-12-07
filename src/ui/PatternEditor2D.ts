@@ -1888,6 +1888,7 @@ export class PatternEditor2D {
     const cx = roundCm((minX + maxX) * 0.5);
     const cy = roundCm((minY + maxY) * 0.5);
 
+    const zLayer = 0.22 + (this.panels.length % 4) * 0.025;
     const panel: PatternPanel = {
       id: makeId('panel'),
       name: `Panel ${this.nextPanelNumber}`,
@@ -1899,9 +1900,9 @@ export class PatternEditor2D {
       canvasOffset: { x: cx, y: cy },
       placement: {
         zone: 'front',
-        position: { x: 0, y: 1.15, z: 0.22 },
+        position: { x: 0, y: 0.14, z: zLayer },
         rotationY: 0,
-        curvature: 0.22,
+        curvature: 0.18,
       },
     };
 

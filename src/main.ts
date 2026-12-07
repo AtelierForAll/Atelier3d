@@ -248,7 +248,13 @@ async function main(): Promise<void> {
     return [s.bust, s.waist, s.hip, s.height];
   }
 
-  function rebuildSimulation(): void {
+  const simToggleBtn = document.getElementById('btn-sim-toggle')!;
+  function setSimPaused(paused: boolean): void {
+    simPaused = paused;
+    simToggleBtn.textContent = simPaused ? 'Simulate' : 'Pause';
+  }
+
+  function rebuildSimulation(opts: { startSim?: boolean } = {}): void {
     if (!device || !shaders || !weightsF32 || !viewport || !avatars) return;
     const project = getProject();
     if (project.panels.length === 0) {
@@ -277,6 +283,13 @@ async function main(): Promise<void> {
       viewport.bindSolver(solver);
       simStepsSinceReset = 0;
       gpuErrEl.hidden = true;
+
+      if (opts.startSim) {
+        setSimPaused(false);
+      } else if (project.seams.length === 0) {
+        // Hold unsewn / newly drawn panels floating in place until the user clicks Sew & Fit or Simulate
+        setSimPaused(true);
+      }
     } catch (err) {
       console.error('Mesh/Solver build failed:', err);
       showError(`Garment build error: ${err instanceof Error ? err.message : String(err)}`);
@@ -345,7 +358,7 @@ async function main(): Promise<void> {
     viewport?.rebuildAvatarMesh(avatarGender, measurements);
     syncUI();
     requestAnimationFrame(() => editor2d.fitToView());
-    rebuildSimulation();
+    rebuildSimulation({ startSim: proj.seams.length > 0 });
   }
 
   function openNewTab(project: GarmentProject): void {
@@ -585,7 +598,6 @@ async function main(): Promise<void> {
     if (btn?.dataset.tool) setTool(btn.dataset.tool as EditorTool);
   });
 
-  const simToggleBtn = document.getElementById('btn-sim-toggle')!;
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -609,8 +621,7 @@ async function main(): Promise<void> {
     else if (e.key === 's' || e.key === 'S') setTool('seam');
     else if (e.key === ' ') {
       e.preventDefault();
-      simPaused = !simPaused;
-      simToggleBtn.textContent = simPaused ? 'Simulate' : 'Pause';
+      setSimPaused(!simPaused);
     }
   });
 
@@ -666,11 +677,10 @@ async function main(): Promise<void> {
   });
 
   simToggleBtn.addEventListener('click', () => {
-    simPaused = !simPaused;
-    simToggleBtn.textContent = simPaused ? 'Simulate' : 'Pause';
+    setSimPaused(!simPaused);
   });
 
-  document.getElementById('btn-sim-reset')!.addEventListener('click', () => rebuildSimulation());
+  document.getElementById('btn-sim-reset')!.addEventListener('click', () => rebuildSimulation({ startSim: true }));
 
   // Main render & physics loop
   let lastNow = performance.now();
