@@ -43,6 +43,7 @@ interface VertexDrag {
   kind: 'vertex';
   panelId: string;
   pointIndex: number;
+  mirrorPointIndex: number | null;
   grabDX: number;
   grabDY: number;
   moved: boolean;
@@ -52,6 +53,7 @@ interface HandleDrag {
   kind: 'handle';
   panelId: string;
   pointIndex: number;
+  mirrorPointIndex: number | null;
   which: 'in' | 'out';
   grabDX: number;
   grabDY: number;
@@ -375,6 +377,7 @@ export class PatternEditor2D {
   private rafId: number | null = null;
   private destroyed = false;
   private selectedPointIndex: number | null = null;
+  private symmetryMode = false;
 
   constructor(container: HTMLElement, callbacks: PatternEditorCallbacks) {
     this.container = container;
@@ -555,6 +558,15 @@ export class PatternEditor2D {
     this.pendingSeam = null;
     this.emitChange(true);
     this.requestRender();
+  }
+
+  public setSymmetry(enabled: boolean): void {
+    this.symmetryMode = enabled;
+    this.requestRender();
+  }
+
+  public isSymmetryEnabled(): boolean {
+    return this.symmetryMode;
   }
 
   public undoDraftPoint(): boolean {
@@ -1319,6 +1331,36 @@ export class PatternEditor2D {
     ctx.restore();
   }
 
+  private buildMirroredDraft(half: Vec2[]): Vec2[] {
+    if (half.length < 2) return half.map((p) => ({ x: p.x, y: p.y }));
+    const axisX = half[0]!.x;
+    const out: Vec2[] = half.map((p) => ({ x: p.x, y: p.y }));
+    for (let i = half.length - 1; i >= 0; i -= 1) {
+      const p = half[i]!;
+      if (Math.abs(p.x - axisX) < 0.15) continue;
+      out.push({ x: roundCm(2 * axisX - p.x), y: p.y });
+    }
+    return out;
+  }
+
+  private findMirrorPointIndex(panel: PatternPanel, pointIndex: number): number | null {
+    const pt = panel.points[pointIndex];
+    if (!pt || Math.abs(pt.x) < 0.15) return null;
+    let bestIdx: number | null = null;
+    let bestDist = 0.75; // cm tolerance
+    for (let i = 0; i < panel.points.length; i += 1) {
+      if (i === pointIndex) continue;
+      const other = panel.points[i];
+      if (!other) continue;
+      const d = Math.hypot(other.x + pt.x, other.y - pt.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
   private drawDraft(ctx: CanvasRenderingContext2D): void {
     if (this.draftPoints.length === 0) return;
 
@@ -1326,14 +1368,57 @@ export class PatternEditor2D {
     const pointer = this.pointerScreen;
     const first = points[0];
     const last = points[points.length - 1];
+    const axisWorldX = this.draftPoints[0]!.x;
+    const axisScreenX = this.worldToScreenX(axisWorldX);
+    const nearAxisClose =
+      this.symmetryMode &&
+      pointer !== null &&
+      this.draftPoints.length >= 2 &&
+      Math.abs(pointer.x - axisScreenX) <= 10;
     const nearFirst =
+      !this.symmetryMode &&
       pointer !== null &&
       first !== undefined &&
       this.draftPoints.length >= 3 &&
       Math.hypot(pointer.x - first.x, pointer.y - first.y) <= 10;
 
     ctx.save();
-    if (points.length >= 3) {
+
+    // Draw vertical symmetry fold axis + live mirrored half when Symmetry is active
+    if (this.symmetryMode) {
+      ctx.beginPath();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = 'rgba(180, 140, 255, 0.75)';
+      ctx.lineWidth = 1.25;
+      ctx.moveTo(axisScreenX, RULER_TOP);
+      ctx.lineTo(axisScreenX, this.cssHeight);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = this.uiFont(9.5, 600);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = 'rgba(200, 170, 255, 0.85)';
+      ctx.fillText('SYMMETRY FOLD', axisScreenX + 6, RULER_TOP + 8);
+
+      const previewHalf = [...this.draftPoints];
+      if (pointer) {
+        const w = this.screenToWorld(pointer.x, pointer.y);
+        previewHalf.push({ x: nearAxisClose ? axisWorldX : roundCm(w.x), y: roundCm(w.y) });
+      }
+      const mirroredFull = this.buildMirroredDraft(previewHalf);
+      if (mirroredFull.length >= 3) {
+        const fullScreen = mirroredFull.map((p) => this.screenOf(p));
+        tracePolyline(ctx, fullScreen, true);
+        ctx.fillStyle = 'rgba(165, 130, 255, 0.08)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(180, 140, 255, 0.65)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    } else if (points.length >= 3) {
       tracePolyline(ctx, points, true);
       ctx.fillStyle = 'rgba(105, 230, 193, 0.075)';
       ctx.fill();
@@ -1354,6 +1439,9 @@ export class PatternEditor2D {
       if (nearFirst && first) {
         ctx.strokeStyle = '#a7ffdf';
         ctx.lineTo(first.x, first.y);
+      } else if (nearAxisClose) {
+        ctx.strokeStyle = '#d4b8ff';
+        ctx.lineTo(axisScreenX, pointer.y);
       } else {
         ctx.strokeStyle = 'rgba(105, 230, 193, 0.48)';
         ctx.setLineDash([3, 5]);
@@ -1383,7 +1471,18 @@ export class PatternEditor2D {
       ctx.stroke();
     }
 
-    if (nearFirst && first) {
+    if (nearAxisClose && pointer) {
+      ctx.beginPath();
+      ctx.arc(axisScreenX, pointer.y, 5.5, 0, Math.PI * 2);
+      ctx.strokeStyle = '#d4b8ff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.font = this.uiFont(9.5, 600);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(212, 184, 255, 0.95)';
+      ctx.fillText('click axis to close', axisScreenX + 10, pointer.y - 10);
+    } else if (nearFirst && first) {
       ctx.font = this.uiFont(9.5, 600);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
@@ -1783,6 +1882,9 @@ export class PatternEditor2D {
             kind: 'handle',
             panelId: selected.id,
             pointIndex: handle.pointIndex,
+            mirrorPointIndex: this.symmetryMode
+              ? this.findMirrorPointIndex(selected, handle.pointIndex)
+              : null,
             which: handle.which,
             grabDX: world.x - handleWorld.x,
             grabDY: world.y - handleWorld.y,
@@ -1805,6 +1907,9 @@ export class PatternEditor2D {
             kind: 'vertex',
             panelId: selected.id,
             pointIndex: vertexIndex,
+            mirrorPointIndex: this.symmetryMode
+              ? this.findMirrorPointIndex(selected, vertexIndex)
+              : null,
             grabDX: world.x - pointWorld.x,
             grabDY: world.y - pointWorld.y,
             moved: false,
@@ -1847,7 +1952,21 @@ export class PatternEditor2D {
     const first = this.draftPoints[0];
     const firstScreen = first ? this.screenOf(first) : null;
 
+    if (this.symmetryMode && first) {
+      const axisScreenX = this.worldToScreenX(first.x);
+      if (this.draftPoints.length >= 2 && Math.abs(position.x - axisScreenX) <= 10) {
+        const endPt: Vec2 = { x: first.x, y: rounded.y };
+        const last = this.draftPoints[this.draftPoints.length - 1];
+        if (!last || distance(last, endPt) >= 0.05) {
+          this.draftPoints.push(endPt);
+        }
+        this.closeDraftAsPanel();
+        return;
+      }
+    }
+
     if (
+      !this.symmetryMode &&
       firstScreen &&
       this.draftPoints.length >= 3 &&
       Math.hypot(position.x - firstScreen.x, position.y - firstScreen.y) <= 10
@@ -1872,9 +1991,14 @@ export class PatternEditor2D {
   }
 
   private closeDraftAsPanel(): void {
-    if (this.draftPoints.length < 3) return;
+    const minPts = this.symmetryMode ? 2 : 3;
+    if (this.draftPoints.length < minPts) return;
 
-    const worldPoints = this.draftPoints
+    const rawPoints = this.symmetryMode
+      ? this.buildMirroredDraft(this.draftPoints)
+      : this.draftPoints;
+
+    const worldPoints = rawPoints
       .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
       .map((point) => ({ x: point.x, y: point.y }));
     if (worldPoints.length < 3) return;
@@ -2031,6 +2155,13 @@ export class PatternEditor2D {
         const world = this.screenToWorld(position.x, position.y);
         point.x = world.x - this.drag.grabDX - panel.canvasOffset.x;
         point.y = world.y - this.drag.grabDY - panel.canvasOffset.y;
+        if (this.drag.mirrorPointIndex !== null) {
+          const mirror = panel.points[this.drag.mirrorPointIndex];
+          if (mirror) {
+            mirror.x = -point.x;
+            mirror.y = point.y;
+          }
+        }
         this.drag.moved = true;
         this.requestRender();
       }
@@ -2055,6 +2186,17 @@ export class PatternEditor2D {
           point.inHandle = handle;
         } else {
           point.outHandle = handle;
+        }
+        if (this.drag.mirrorPointIndex !== null) {
+          const mirror = panel.points[this.drag.mirrorPointIndex];
+          if (mirror) {
+            const mirroredHandle = { x: -handle.x, y: handle.y };
+            if (this.drag.which === 'in') {
+              mirror.outHandle = mirroredHandle;
+            } else {
+              mirror.inHandle = mirroredHandle;
+            }
+          }
         }
         this.drag.moved = true;
         this.requestRender();
@@ -2194,7 +2336,13 @@ export class PatternEditor2D {
     if (selected) {
       const vertexIndex = this.hitVertex(selected, position.x, position.y);
       if (vertexIndex !== null) {
+        const mirrorIdx = this.symmetryMode
+          ? this.findMirrorPointIndex(selected, vertexIndex)
+          : null;
         this.togglePointCurve(selected, vertexIndex);
+        if (mirrorIdx !== null) {
+          this.togglePointCurve(selected, mirrorIdx);
+        }
         this.selectedPointIndex = vertexIndex;
         this.emitChange(true);
         this.requestRender();
@@ -2431,7 +2579,7 @@ export class PatternEditor2D {
 
     if (event.key === 'Enter' && this.tool === 'draw') {
       event.preventDefault();
-      if (this.draftPoints.length >= 3) this.closeDraftAsPanel();
+      if (this.draftPoints.length >= (this.symmetryMode ? 2 : 3)) this.closeDraftAsPanel();
       return;
     }
   };

@@ -585,6 +585,15 @@ async function main(): Promise<void> {
     rebuildSimulation();
   });
 
+  const symBtn = document.getElementById('btn-symmetry')!;
+  const toggleSymmetry = () => {
+    const next = !editor2d.isSymmetryEnabled();
+    editor2d.setSymmetry(next);
+    symBtn.classList.toggle('active', next);
+    updateHint();
+  };
+  symBtn.addEventListener('click', toggleSymmetry);
+
   document.getElementById('mi-undo')!.addEventListener('click', () => {
     closeMenus();
     undo();
@@ -607,15 +616,21 @@ async function main(): Promise<void> {
   });
 
   // 2D Tool segmented buttons
+  let activeTool: EditorTool = 'select';
   const toolHints: Record<EditorTool, string> = {
     select: 'Drag points · Double-click point to curve · Double-click edge to add · Backspace/Right-click to delete',
     draw: 'Click to place points · Backspace to undo point · Click start or Enter to close · Esc to cancel',
     seam: 'Click Edge A on one panel, then Edge B on another panel to sew together',
   };
+  const updateHint = () => {
+    const symPrefix = editor2d.isSymmetryEnabled() ? 'Symmetry ON · ' : '';
+    hint2d.textContent = symPrefix + toolHints[activeTool];
+  };
   const toolGroup = document.getElementById('tool-group')!;
   const setTool = (tool: EditorTool) => {
+    activeTool = tool;
     editor2d.setTool(tool);
-    hint2d.textContent = toolHints[tool];
+    updateHint();
     toolGroup.querySelectorAll<HTMLButtonElement>('button[data-tool]').forEach((b) => {
       b.classList.toggle('active', b.dataset.tool === tool);
     });
@@ -646,6 +661,7 @@ async function main(): Promise<void> {
     if (e.key === 'v' || e.key === 'V') setTool('select');
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
+    else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
     else if (e.key === ' ') {
       e.preventDefault();
       setSimPaused(!simPaused);
