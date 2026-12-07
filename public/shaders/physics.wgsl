@@ -26,7 +26,7 @@ struct SimParams {
     body_scales: vec4<f32>,
     // vec4 5: 3D grab target (xyz = world target, w = spring stiffness; 0 = inactive)
     grab_target: vec4<f32>,
-    // vec4 6: 3D grab anchor (xyz = grabbed cloth point, w = falloff radius in meters)
+    // vec4 6: 3D grab vertex index (x = bitcast<f32>(vertexIdx), yzw = unused)
     grab_anchor: vec4<f32>,
     // vec4 7: 3D SDF AABB min (xyz, 0)
     sdf_min: vec4<f32>,
@@ -139,13 +139,16 @@ fn vertex_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
     var g = m * (x_i - x_in) * inv_dt2;
     g.y += params.gravity * m;
 
-    // Interactive 3D Grab spring (smooth Gaussian patch pull toward cursor)
+    // Interactive 3D Grab: pull ONLY the single grabbed vertex with a bounded spring
+    // so surrounding cloth follows naturally via elasticity instead of collapsing into a point!
     if (params.grab_target.w > 0.0) {
-        let d_anchor = length(x_prev - params.grab_anchor.xyz);
-        let rad = max(params.grab_anchor.w, 0.02);
-        if (d_anchor < rad * 2.5) {
-            let falloff = exp(-(d_anchor * d_anchor) / (2.0 * rad * rad));
-            g += params.grab_target.w * falloff * (x_i - params.grab_target.xyz);
+        let grab_idx = bitcast<u32>(params.grab_anchor.x);
+        if (i == grab_idx) {
+            let diff = x_i - params.grab_target.xyz;
+            let dist = length(diff);
+            let max_step = 0.06;
+            let clamped = select(diff, diff * (max_step / dist), dist > max_step);
+            g += params.grab_target.w * clamped;
         }
     }
 

@@ -8,9 +8,8 @@ export type Viewport3DTool = 'orbit' | 'grab';
 
 export interface GrabState {
   active: boolean;
-  anchor: [number, number, number];
+  vertexIndex: number;
   target: [number, number, number];
-  radius: number;
   strength: number;
 }
 
@@ -89,10 +88,9 @@ export class Viewport3D {
 
   readonly grab: GrabState = {
     active: false,
-    anchor: [0, 0, 0],
+    vertexIndex: -1,
     target: [0, 0, 0],
-    radius: 0.08,
-    strength: 28.0,
+    strength: 12.0,
   };
 
   private pendingSnapshot: string | null = null;
@@ -263,7 +261,7 @@ export class Viewport3D {
             return;
           }
           this.grabDepth = bestT;
-          this.grab.anchor = [...bestPos];
+          this.grab.vertexIndex = bestIdx;
           this.grab.target = [...bestPos];
           this.grab.active = true;
           this.canvas.setPointerCapture(e.pointerId);

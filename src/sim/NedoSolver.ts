@@ -488,7 +488,7 @@ export class NedoSolver {
     floorY = -0.96,
     bodyScales = [1, 1, 1, 1] as [number, number, number, number],
     grabTarget = [0, 0, 0, 0] as [number, number, number, number],
-    grabAnchor = [0, 0, 0, 0.08] as [number, number, number, number],
+    grabVertexIndex = -1,
   } = {}): void {
     const buf = new ArrayBuffer(144);
     const u32 = new Uint32Array(buf);
@@ -524,10 +524,10 @@ export class NedoSolver {
     f32[22] = grabTarget[2];
     f32[23] = grabTarget[3];
 
-    f32[24] = grabAnchor[0];
-    f32[25] = grabAnchor[1];
-    f32[26] = grabAnchor[2];
-    f32[27] = grabAnchor[3];
+    u32[24] = grabVertexIndex >= 0 ? grabVertexIndex : 0xffffffff;
+    f32[25] = 0.0;
+    f32[26] = 0.0;
+    f32[27] = 0.0;
 
     f32[28] = this.sdfMin[0];
     f32[29] = this.sdfMin[1];

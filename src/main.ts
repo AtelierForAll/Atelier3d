@@ -467,7 +467,7 @@ async function main(): Promise<void> {
           floorY: floorBase * sc[3],
           bodyScales: sc,
           grabTarget: g.active ? [g.target[0], g.target[1], g.target[2], g.strength] : [0, 0, 0, 0],
-          grabAnchor: [g.anchor[0], g.anchor[1], g.anchor[2], g.radius],
+          grabVertexIndex: g.active ? g.vertexIndex : -1,
         });
         solver.encodeSubstep(enc, qualityConfig[qualityMode].iters);
         simStepsSinceReset++;
