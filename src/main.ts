@@ -640,11 +640,83 @@ async function main(): Promise<void> {
     if (btn?.dataset.tool) setTool(btn.dataset.tool as EditorTool);
   });
 
+  let copiedPanel: PatternPanel | null = null;
+  let pasteSerial = 1;
+
+  function copySelectedPanel(): void {
+    const project = getProject();
+    const sel = project.panels.find((p) => p.id === project.selectedPanelId);
+    if (!sel) return;
+    copiedPanel = JSON.parse(JSON.stringify(sel)) as PatternPanel;
+  }
+
+  function pastePanel(): void {
+    if (!copiedPanel) return;
+    const project = getProject();
+    pushUndoState();
+    const clone = JSON.parse(JSON.stringify(copiedPanel)) as PatternPanel;
+    clone.id = `panel-copy-${Date.now()}-${pasteSerial++}`;
+    clone.name = `${copiedPanel.name.replace(/\s+Copy(\s+\d+)?$/, '')} Copy`;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const pt of clone.points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+    }
+    const widthCm = Number.isFinite(maxX - minX) ? Math.max(20, maxX - minX) : 40;
+    clone.canvasOffset = {
+      x: Math.round((clone.canvasOffset.x + widthCm + 12) * 10) / 10,
+      y: clone.canvasOffset.y,
+    };
+
+    // Flip Front <-> Back automatically so duplicating a front bodice gives a ready-to-sew back panel
+    if (clone.placement.zone === 'front') {
+      clone.placement = {
+        zone: 'back',
+        position: { x: 0, y: clone.placement.position.y, z: -0.22 },
+        rotationY: Math.PI,
+        curvature: clone.placement.curvature || 0.18,
+      };
+    } else if (clone.placement.zone === 'back') {
+      clone.placement = {
+        zone: 'front',
+        position: { x: 0, y: clone.placement.position.y, z: 0.22 },
+        rotationY: 0,
+        curvature: clone.placement.curvature || 0.18,
+      };
+    }
+
+    // Advance clipboard offset so repeated Cmd+V pastes cleanly side-by-side
+    copiedPanel = JSON.parse(JSON.stringify(clone)) as PatternPanel;
+
+    project.panels.push(clone);
+    project.selectedPanelId = clone.id;
+    normalizePanelFabrics(project.panels, project.fabrics);
+    syncUI();
+    scheduleAutosave();
+    scheduleRemesh(80);
+  }
+
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.altKey) {
       const k = e.key.toLowerCase();
+      if (k === 'c' && !e.shiftKey) {
+        if (getProject().selectedPanelId) {
+          e.preventDefault();
+          copySelectedPanel();
+        }
+        return;
+      }
+      if (k === 'v' && !e.shiftKey) {
+        if (copiedPanel) {
+          e.preventDefault();
+          pastePanel();
+        }
+        return;
+      }
       if (k === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
