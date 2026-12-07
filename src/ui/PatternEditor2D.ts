@@ -378,7 +378,8 @@ export class PatternEditor2D {
   private hoverEdge: EdgeHit | null = null;
 
   private draftPoints: Vec2[] = [];
-  private pendingSeam: { panelId: string; edgeIndex: number } | null = null;
+  private pendingSeam: { panelId: string; edges: number[] } | null = null;
+  private pendingSeamB: { panelId: string; edges: number[] } | null = null;
 
   private nextPanelNumber = 1;
   private hasData = false;
@@ -1323,40 +1324,70 @@ export class PatternEditor2D {
       }
     }
 
-    if (!this.pendingSeam) return;
-    const panel = this.findPanel(this.pendingSeam.panelId);
-    if (!panel) return;
-    const edgeIndex = modIndex(this.pendingSeam.edgeIndex, panel.points.length);
-    const points = this.sampleEdgeScreen(panel, edgeIndex, 36);
-    if (points.length < 2) return;
-
-    ctx.save();
-    ctx.strokeStyle = '#ffd166';
-    ctx.lineCap = 'round';
-    tracePolyline(ctx, points, false);
-    ctx.globalAlpha = 0.24;
-    ctx.lineWidth = 9;
-    ctx.stroke();
-    ctx.globalAlpha = 0.96;
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([7, 4]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    if (this.pointerScreen) {
-      const segment = this.segment(panel, edgeIndex);
-      const midpoint = this.screenOf(cubicPoint(segment, 0.5));
-      ctx.globalAlpha = 0.38;
-      ctx.strokeStyle = '#ffd166';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 5]);
-      ctx.beginPath();
-      ctx.moveTo(midpoint.x, midpoint.y);
-      ctx.lineTo(this.pointerScreen.x, this.pointerScreen.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+    if (this.pendingSeam) {
+      const panel = this.findPanel(this.pendingSeam.panelId);
+      if (panel) {
+        ctx.save();
+        for (const rawIdx of this.pendingSeam.edges) {
+          const edgeIndex = modIndex(rawIdx, panel.points.length);
+          const points = this.sampleEdgeScreen(panel, edgeIndex, 36);
+          if (points.length < 2) continue;
+          ctx.strokeStyle = '#ffd166';
+          ctx.lineCap = 'round';
+          tracePolyline(ctx, points, false);
+          ctx.globalAlpha = 0.24;
+          ctx.lineWidth = 9;
+          ctx.stroke();
+          ctx.globalAlpha = 0.96;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([7, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        if (this.pointerScreen && this.pendingSeam.edges.length > 0 && !this.pendingSeamB) {
+          const lastIdx = modIndex(
+            this.pendingSeam.edges[this.pendingSeam.edges.length - 1]!,
+            panel.points.length,
+          );
+          const segment = this.segment(panel, lastIdx);
+          const midpoint = this.screenOf(cubicPoint(segment, 0.5));
+          ctx.globalAlpha = 0.38;
+          ctx.strokeStyle = '#ffd166';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 5]);
+          ctx.beginPath();
+          ctx.moveTo(midpoint.x, midpoint.y);
+          ctx.lineTo(this.pointerScreen.x, this.pointerScreen.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+      }
     }
-    ctx.restore();
+
+    if (this.pendingSeamB) {
+      const panelB = this.findPanel(this.pendingSeamB.panelId);
+      if (panelB) {
+        ctx.save();
+        for (const rawIdx of this.pendingSeamB.edges) {
+          const edgeIndex = modIndex(rawIdx, panelB.points.length);
+          const points = this.sampleEdgeScreen(panelB, edgeIndex, 36);
+          if (points.length < 2) continue;
+          ctx.strokeStyle = '#69e6c1';
+          ctx.lineCap = 'round';
+          tracePolyline(ctx, points, false);
+          ctx.globalAlpha = 0.24;
+          ctx.lineWidth = 9;
+          ctx.stroke();
+          ctx.globalAlpha = 0.96;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([7, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+      }
+    }
   }
 
   private buildMirroredDraft(half: Vec2[]): Vec2[] {
@@ -1870,7 +1901,7 @@ export class PatternEditor2D {
       return;
     }
     if (this.tool === 'seam') {
-      this.handleSeamClick(position);
+      this.handleSeamClick(position, event.shiftKey);
       return;
     }
 
@@ -2244,65 +2275,120 @@ export class PatternEditor2D {
     );
   }
 
-  private handleSeamClick(position: ScreenPoint): void {
-    const hit = this.nearestEdgeAt(position.x, position.y, 12);
+  private commitPendingSeams(
+    panelAId: string,
+    edgesA: number[],
+    panelBId: string,
+    edgesB: number[],
+  ): void {
+    const panelA = this.findPanel(panelAId);
+    const panelB = this.findPanel(panelBId);
+    if (!panelA || !panelB || edgesA.length === 0 || edgesB.length === 0) return;
 
-    if (!hit) {
-      if (this.pendingSeam) {
-        this.pendingSeam = null;
-        this.requestRender();
-      }
-      return;
-    }
-
-    if (!this.pendingSeam) {
-      this.pendingSeam = { panelId: hit.panelId, edgeIndex: hit.edgeIndex };
-      this.requestRender();
-      return;
-    }
-
-    if (
-      this.pendingSeam.panelId === hit.panelId &&
-      this.pendingSeam.edgeIndex === hit.edgeIndex
-    ) {
-      this.pendingSeam = null;
-      this.requestRender();
-      return;
-    }
-
-    if (this.pendingSeam.panelId === hit.panelId) {
-      this.pendingSeam = { panelId: hit.panelId, edgeIndex: hit.edgeIndex };
-      this.requestRender();
-      return;
-    }
-
-    const existingIndex = this.findSeamForEdgePair(
-      this.pendingSeam.panelId,
-      this.pendingSeam.edgeIndex,
-      hit.panelId,
-      hit.edgeIndex,
-    );
-
-    if (existingIndex >= 0) {
-      this.seams.splice(existingIndex, 1);
-    } else {
-      const panelA = this.findPanel(this.pendingSeam.panelId);
-      const panelB = this.findPanel(hit.panelId);
-      if (panelA && panelB) {
+    const count = Math.max(edgesA.length, edgesB.length);
+    for (let k = 0; k < count; k += 1) {
+      const rawA = edgesA[Math.min(k, edgesA.length - 1)]!;
+      const rawB = edgesB[Math.min(k, edgesB.length - 1)]!;
+      const edgeA = modIndex(rawA, panelA.points.length);
+      const edgeB = modIndex(rawB, panelB.points.length);
+      const existingIndex = this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB);
+      if (existingIndex >= 0) {
+        this.seams.splice(existingIndex, 1);
+      } else {
         this.seams.push({
           id: makeId('seam'),
-          panelA: this.pendingSeam.panelId,
-          edgeA: modIndex(this.pendingSeam.edgeIndex, panelA.points.length),
-          panelB: hit.panelId,
-          edgeB: modIndex(hit.edgeIndex, panelB.points.length),
+          panelA: panelAId,
+          edgeA,
+          panelB: panelBId,
+          edgeB,
           reversed: false,
         });
       }
     }
 
     this.pendingSeam = null;
+    this.pendingSeamB = null;
     this.emitChange(true);
     this.requestRender();
+  }
+
+  private handleSeamClick(position: ScreenPoint, shiftKey: boolean): void {
+    const hit = this.nearestEdgeAt(position.x, position.y, 12);
+
+    if (!hit) {
+      if (this.pendingSeam || this.pendingSeamB) {
+        this.pendingSeam = null;
+        this.pendingSeamB = null;
+        this.requestRender();
+      }
+      return;
+    }
+
+    if (!this.pendingSeam) {
+      this.pendingSeam = { panelId: hit.panelId, edges: [hit.edgeIndex] };
+      this.pendingSeamB = null;
+      this.requestRender();
+      return;
+    }
+
+    // Clicking on Panel A
+    if (this.pendingSeam.panelId === hit.panelId) {
+      if (shiftKey) {
+        const idx = this.pendingSeam.edges.indexOf(hit.edgeIndex);
+        if (idx >= 0) {
+          this.pendingSeam.edges.splice(idx, 1);
+          if (this.pendingSeam.edges.length === 0) {
+            this.pendingSeam = null;
+            this.pendingSeamB = null;
+          }
+        } else {
+          this.pendingSeam.edges.push(hit.edgeIndex);
+        }
+      } else if (
+        this.pendingSeam.edges.length === 1 &&
+        this.pendingSeam.edges[0] === hit.edgeIndex
+      ) {
+        this.pendingSeam = null;
+        this.pendingSeamB = null;
+      } else {
+        this.pendingSeam = { panelId: hit.panelId, edges: [hit.edgeIndex] };
+        this.pendingSeamB = null;
+      }
+      this.requestRender();
+      return;
+    }
+
+    // Clicking on Panel B
+    if (shiftKey) {
+      if (!this.pendingSeamB || this.pendingSeamB.panelId !== hit.panelId) {
+        this.pendingSeamB = { panelId: hit.panelId, edges: [hit.edgeIndex] };
+      } else {
+        const idx = this.pendingSeamB.edges.indexOf(hit.edgeIndex);
+        if (idx >= 0) {
+          this.pendingSeamB.edges.splice(idx, 1);
+          if (this.pendingSeamB.edges.length === 0) this.pendingSeamB = null;
+        } else {
+          this.pendingSeamB.edges.push(hit.edgeIndex);
+        }
+      }
+      this.requestRender();
+      return;
+    }
+
+    // Non-shift click on Panel B commits all selected A edges to B edges (including any Shift-selected B edges)
+    const edgesB =
+      this.pendingSeamB && this.pendingSeamB.panelId === hit.panelId
+        ? this.pendingSeamB.edges.includes(hit.edgeIndex)
+          ? [...this.pendingSeamB.edges]
+          : [...this.pendingSeamB.edges, hit.edgeIndex]
+        : [hit.edgeIndex];
+
+    this.commitPendingSeams(
+      this.pendingSeam.panelId,
+      this.pendingSeam.edges,
+      hit.panelId,
+      edgesB,
+    );
   }
 
   private handlePointerMove = (event: PointerEvent): void => {
@@ -2727,8 +2813,9 @@ export class PatternEditor2D {
     if (event.key === 'Escape') {
       if (this.draftPoints.length > 0) {
         this.draftPoints = [];
-      } else if (this.pendingSeam) {
+      } else if (this.pendingSeam || this.pendingSeamB) {
         this.pendingSeam = null;
+        this.pendingSeamB = null;
       } else if (this.selectedPanelId !== null) {
         this.selectPanel(null);
       }
@@ -2754,6 +2841,17 @@ export class PatternEditor2D {
           return;
         }
       }
+    }
+
+    if (event.key === 'Enter' && this.tool === 'seam' && this.pendingSeam && this.pendingSeamB) {
+      event.preventDefault();
+      this.commitPendingSeams(
+        this.pendingSeam.panelId,
+        this.pendingSeam.edges,
+        this.pendingSeamB.panelId,
+        this.pendingSeamB.edges,
+      );
+      return;
     }
 
     if (event.key === 'Enter' && this.tool === 'draw') {

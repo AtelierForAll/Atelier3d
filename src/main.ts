@@ -254,7 +254,7 @@ async function main(): Promise<void> {
     simToggleBtn.textContent = simPaused ? 'Simulate' : 'Pause';
   }
 
-  function rebuildSimulation(opts: { startSim?: boolean } = {}): void {
+  function rebuildSimulation(opts: { startSim?: boolean; forcePause?: boolean } = {}): void {
     if (!device || !shaders || !weightsF32 || !viewport || !avatars) return;
     const project = getProject();
     if (project.panels.length === 0) {
@@ -284,7 +284,9 @@ async function main(): Promise<void> {
       simStepsSinceReset = 0;
       gpuErrEl.hidden = true;
 
-      if (opts.startSim) {
+      if (opts.forcePause) {
+        setSimPaused(true);
+      } else if (opts.startSim) {
         setSimPaused(false);
       } else if (project.seams.length === 0) {
         // Hold unsewn / newly drawn panels floating in place until the user clicks Sew & Fit or Simulate
@@ -620,7 +622,7 @@ async function main(): Promise<void> {
   const toolHints: Record<EditorTool, string> = {
     select: 'Drag points · Double-click point to curve · Double-click edge to add · Backspace/Right-click to delete',
     draw: 'Click to place points · Backspace to undo point · Click start or Enter to close · Esc to cancel',
-    seam: 'Click Edge A on one panel, then Edge B on another panel to sew together',
+    seam: 'Click Edge A then Edge B to sew · Hold Shift+Click to select multiple edges · Enter to sew',
   };
   const updateHint = () => {
     const symPrefix = editor2d.isSymmetryEnabled() ? 'Symmetry ON · ' : '';
@@ -795,6 +797,7 @@ async function main(): Promise<void> {
     setSimPaused(!simPaused);
   });
 
+  document.getElementById('btn-sim-arrange')!.addEventListener('click', () => rebuildSimulation({ forcePause: true }));
   document.getElementById('btn-sim-reset')!.addEventListener('click', () => rebuildSimulation({ startSim: true }));
 
   // Main render & physics loop
