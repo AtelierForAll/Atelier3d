@@ -29,17 +29,20 @@ export interface LoadedAvatar {
   sdf: LoadedAvatarSdf;
 }
 
+export const AVATAR_ASSET_VERSION = 'v0.2.1';
+
 export async function loadAvatar(baseUrl: string, gender: AvatarGender): Promise<LoadedAvatar> {
+  const q = `?v=${AVATAR_ASSET_VERSION}`;
   const [meshBuf, rig, sdfBuf] = await Promise.all([
-    fetch(`${baseUrl}avatars/${gender}.bin`).then((r) => {
+    fetch(`${baseUrl}avatars/${gender}.bin${q}`).then((r) => {
       if (!r.ok) throw new Error(`Failed to fetch avatars/${gender}.bin (${r.status})`);
       return r.arrayBuffer();
     }),
-    fetch(`${baseUrl}avatars/${gender}.rig.json`).then((r) => {
+    fetch(`${baseUrl}avatars/${gender}.rig.json${q}`).then((r) => {
       if (!r.ok) throw new Error(`Failed to fetch avatars/${gender}.rig.json (${r.status})`);
       return r.json() as Promise<RigData>;
     }),
-    fetch(`${baseUrl}avatars/${gender}.sdf`).then((r) => {
+    fetch(`${baseUrl}avatars/${gender}.sdf${q}`).then((r) => {
       if (!r.ok) throw new Error(`Failed to fetch avatars/${gender}.sdf (${r.status})`);
       return r.arrayBuffer();
     }),

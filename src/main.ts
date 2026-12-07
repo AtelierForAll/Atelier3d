@@ -177,16 +177,17 @@ async function main(): Promise<void> {
         showError(`WebGPU error: ${e.error?.message ?? String(e.error)}`);
       });
 
+      const q = '?v=0.2.1';
       const [weightsBuf, physics, common, reduce, encode, update, scale, apply, renderCode, femaleAv, maleAv] = await Promise.all([
-        fetch(`${base}weights.bin`).then((r) => r.arrayBuffer()),
-        fetchText(`${base}shaders/physics.wgsl`),
-        fetchText(`${base}shaders/nedo_common.wgsl`),
-        fetchText(`${base}shaders/nedo_reduce.wgsl`),
-        fetchText(`${base}shaders/nedo_encode.wgsl`),
-        fetchText(`${base}shaders/nedo_update.wgsl`),
-        fetchText(`${base}shaders/nedo_scale.wgsl`),
-        fetchText(`${base}shaders/nedo_apply.wgsl`),
-        fetchText(`${base}shaders/render.wgsl`),
+        fetch(`${base}weights.bin${q}`).then((r) => r.arrayBuffer()),
+        fetchText(`${base}shaders/physics.wgsl${q}`),
+        fetchText(`${base}shaders/nedo_common.wgsl${q}`),
+        fetchText(`${base}shaders/nedo_reduce.wgsl${q}`),
+        fetchText(`${base}shaders/nedo_encode.wgsl${q}`),
+        fetchText(`${base}shaders/nedo_update.wgsl${q}`),
+        fetchText(`${base}shaders/nedo_scale.wgsl${q}`),
+        fetchText(`${base}shaders/nedo_apply.wgsl${q}`),
+        fetchText(`${base}shaders/render.wgsl${q}`),
         loadAvatar(base, 'female'),
         loadAvatar(base, 'male'),
       ]);
