@@ -2341,6 +2341,49 @@ export class PatternEditor2D {
     );
   }
 
+  private mapPoint3D(panel: PatternPanel, pt: Vec2): { x: number; y: number; z: number } {
+    const p = panel.placement;
+    const xm = pt.x * 0.01;
+    const ym = pt.y * 0.01;
+    let x = xm;
+    let z = 0;
+    if (p.curvature > 0) {
+      const r = Math.max(p.curvature, Math.abs(xm) / 1.2, 1e-4);
+      const theta = xm / r;
+      x = r * Math.sin(theta);
+      z = -r * (1 - Math.cos(theta));
+    }
+    const cosR = Math.cos(p.rotationY);
+    const sinR = Math.sin(p.rotationY);
+    return {
+      x: p.position.x + cosR * x - sinR * z,
+      y: p.position.y + ym,
+      z: p.position.z + sinR * x + cosR * z,
+    };
+  }
+
+  private autoSeamReversed(
+    panelA: PatternPanel,
+    edgeA: number,
+    panelB: PatternPanel,
+    edgeB: number,
+  ): boolean {
+    const a0 = panelA.points[modIndex(edgeA, panelA.points.length)];
+    const a1 = panelA.points[modIndex(edgeA + 1, panelA.points.length)];
+    const b0 = panelB.points[modIndex(edgeB, panelB.points.length)];
+    const b1 = panelB.points[modIndex(edgeB + 1, panelB.points.length)];
+    if (!a0 || !a1 || !b0 || !b1) return true;
+    const A0 = this.mapPoint3D(panelA, a0);
+    const A1 = this.mapPoint3D(panelA, a1);
+    const B0 = this.mapPoint3D(panelB, b0);
+    const B1 = this.mapPoint3D(panelB, b1);
+    const d3 = (u: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }) =>
+      Math.hypot(u.x - v.x, u.y - v.y, u.z - v.z);
+    const dDirect = d3(A0, B0) + d3(A1, B1);
+    const dReversed = d3(A0, B1) + d3(A1, B0);
+    return dReversed <= dDirect;
+  }
+
   private commitPendingSeams(
     panelAId: string,
     edgesA: number[],
@@ -2367,7 +2410,7 @@ export class PatternEditor2D {
           edgeA,
           panelB: panelBId,
           edgeB,
-          reversed: false,
+          reversed: this.autoSeamReversed(panelA, edgeA, panelB, edgeB),
         });
       }
     }
