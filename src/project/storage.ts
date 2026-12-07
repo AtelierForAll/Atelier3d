@@ -17,7 +17,7 @@ import type {
   Vec3,
 } from '../types';
 
-export const STORAGE_KEY = 'atelier3d.autosave.v1';
+export const STORAGE_KEY = 'atelier3d.autosave.v2';
 
 const PROJECT_VERSION = 1;
 

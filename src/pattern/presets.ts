@@ -93,9 +93,7 @@ function frontBodice(): PatternPanel {
     points: frontBodicePoints(),
     fabricId: DEFAULT_FABRIC_ID,
     canvasOffset: { x: 0, y: 0 },
-    placement: makePlacement('front', 0.15, 0),
-    // Pin both shoulder seam edges so the dress hangs from the form.
-    pinnedEdges: [3, 6],
+    placement: makePlacement('front', 0.145, 0),
   };
 }
 
@@ -106,8 +104,7 @@ function backBodice(): PatternPanel {
     points: backBodicePoints(),
     fabricId: DEFAULT_FABRIC_ID,
     canvasOffset: { x: 60, y: 0 },
-    placement: makePlacement('back', -0.15, Math.PI),
-    pinnedEdges: [3, 6],
+    placement: makePlacement('back', -0.145, Math.PI),
   };
 }
 
@@ -118,7 +115,7 @@ function frontSkirt(): PatternPanel {
     points: skirtPoints(32),
     fabricId: DEFAULT_FABRIC_ID,
     canvasOffset: { x: 0, y: 0 },
-    placement: makePlacement('front', 0.15, 0),
+    placement: makePlacement('front', 0.145, 0),
   };
 }
 
@@ -129,7 +126,7 @@ function backSkirt(): PatternPanel {
     points: skirtPoints(33),
     fabricId: DEFAULT_FABRIC_ID,
     canvasOffset: { x: 60, y: 0 },
-    placement: makePlacement('back', -0.15, Math.PI),
+    placement: makePlacement('back', -0.145, Math.PI),
   };
 }
 
@@ -229,8 +226,7 @@ export function createSimpleTop(): { panels: PatternPanel[]; seams: Seam[] } {
     points: frontBodicePoints(),
     fabricId: DEFAULT_FABRIC_ID,
     canvasOffset: { x: 0, y: 0 },
-    placement: makePlacement('front', 0.15, 0),
-    pinnedEdges: [3, 6],
+    placement: makePlacement('front', 0.145, 0),
   };
 
   const back: PatternPanel = {
@@ -239,8 +235,7 @@ export function createSimpleTop(): { panels: PatternPanel[]; seams: Seam[] } {
     points: backBodicePoints(),
     fabricId: DEFAULT_FABRIC_ID,
     canvasOffset: { x: 55, y: 0 },
-    placement: makePlacement('back', -0.15, Math.PI),
-    pinnedEdges: [3, 6],
+    placement: makePlacement('back', -0.145, Math.PI),
   };
 
   const seams: Seam[] = [

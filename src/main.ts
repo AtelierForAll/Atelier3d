@@ -446,18 +446,21 @@ async function main(): Promise<void> {
     if (device && viewport) {
       const enc = device.createCommandEncoder({ label: 'atelier_frame' });
       if (solver && !simPaused) {
-        const stitchRamp = Math.min(1.0, (simStepsSinceReset + 1) / 40);
+        // Two-phase CLO-style Sew & Fit: first ~35 frames gently zip seams shut around the avatar
+        // under reduced gravity so shoulder seams close over the shoulders before full drape!
+        const sewT = Math.min(1.0, (simStepsSinceReset + 1) / 35);
+        const gravScale = 0.2 + 0.8 * Math.min(1.0, Math.max(0.0, (simStepsSinceReset - 12) / 30));
         const sc = currentBodyScales();
         const g = viewport.grab;
         const floorBase = avatars ? avatars[avatarGender].mesh.floorY : (avatarGender === 'male' ? -1.02 : -0.96);
         solver.updateSimParams({
           dt: 1 / 140,
-          gravity: 9.81,
-          dampingRate: 0.65,
-          bodyRadius: 0.005,
-          bodyStiffness: 1100.0,
-          stitchStiffness: 6.0 + 24.0 * stitchRamp,
-          friction: 0.55,
+          gravity: 9.81 * gravScale,
+          dampingRate: sewT < 1.0 ? 1.8 : 0.7,
+          bodyRadius: 0.006,
+          bodyStiffness: 1200.0,
+          stitchStiffness: 20.0 + 180.0 * sewT,
+          friction: 0.65,
           enableDressForm: true,
           enableFloor: true,
           avatarGender,
