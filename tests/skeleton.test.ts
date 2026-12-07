@@ -190,11 +190,10 @@ describe('evaluateSkeletalClip', () => {
     }
   });
 
-  it('lowers the A-pose arms naturally in idle', () => {
+  it('returns the clean rest pose for idle', () => {
     const idle = evaluateSkeletalClip('idle', 2.75);
     expect(idle.rootTranslation).toEqual([0, 0, 0]);
-    expect(idle.rotations['upperarm_l']![2]).toBeLessThan(-0.3);
-    expect(idle.rotations['upperarm_r']![2]).toBeGreaterThan(0.3);
+    expect(idle.rotations).toEqual({});
   });
 
   it('never bends a knee forward during the walk cycle', () => {

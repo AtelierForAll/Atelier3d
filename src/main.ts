@@ -8,7 +8,9 @@ import { DEFAULT_FABRICS } from './fabric/presets';
 import { FabricPanel } from './ui/FabricPanel';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
-import { getAvatarSpec, getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
+import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
+import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
+import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject } from './project/storage';
@@ -171,6 +173,7 @@ async function main(): Promise<void> {
   let device: GPUDevice | null = null;
   let shaders: NedoShaderBundle | null = null;
   let weightsF32: Float32Array | null = null;
+  let avatars: Record<AvatarGender, LoadedAvatar> | null = null;
   let viewport: Viewport3D | null = null;
   let solver: NedoSolver | null = null;
   let simPaused = false;
@@ -198,8 +201,8 @@ async function main(): Promise<void> {
         showError(`WebGPU error: ${e.error?.message ?? String(e.error)}`);
       });
 
-      const q = '?v=0.2.2';
-      const [weightsBuf, physics, common, reduce, encode, update, scale, apply, renderCode] = await Promise.all([
+      const q = '?v=0.2.3';
+      const [weightsBuf, physics, common, reduce, encode, update, scale, apply, renderCode, femaleAv, maleAv] = await Promise.all([
         fetch(`${base}weights.bin${q}`).then((r) => r.arrayBuffer()),
         fetchText(`${base}shaders/physics.wgsl${q}`),
         fetchText(`${base}shaders/nedo_common.wgsl${q}`),
@@ -209,11 +212,15 @@ async function main(): Promise<void> {
         fetchText(`${base}shaders/nedo_scale.wgsl${q}`),
         fetchText(`${base}shaders/nedo_apply.wgsl${q}`),
         fetchText(`${base}shaders/render.wgsl${q}`),
+        loadAvatar(base, 'female'),
+        loadAvatar(base, 'male'),
       ]);
 
       weightsF32 = new Float32Array(weightsBuf);
       shaders = { physics, common, reduce, encode, update, scale, apply };
+      avatars = { female: femaleAv, male: maleAv };
       viewport = new Viewport3D(device, canvas3d, renderCode);
+      viewport.setLoadedAvatarMeshes({ female: femaleAv.mesh, male: maleAv.mesh });
       viewport.rebuildAvatarMesh(avatarGender, measurements);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -242,7 +249,7 @@ async function main(): Promise<void> {
   }
 
   function rebuildSimulation(): void {
-    if (!device || !shaders || !weightsF32 || !viewport) return;
+    if (!device || !shaders || !weightsF32 || !viewport || !avatars) return;
     const project = getProject();
     if (project.panels.length === 0) {
       solver?.destroy();
@@ -253,14 +260,19 @@ async function main(): Promise<void> {
     try {
       const { edgeCm } = qualityConfig[qualityMode];
       const mesh = buildGarmentMesh(project.panels, project.seams, project.fabrics, edgeCm);
+      const av = avatars[avatarGender];
       solver?.destroy();
-      solver = new NedoSolver(device, shaders, weightsF32, mesh);
+      solver = new NedoSolver(device, shaders, weightsF32, mesh, av.sdf);
       const sc = currentBodyScales();
+      const restSkin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
+      viewport.updateBoneMatrices(restSkin.skinMatrices);
+      solver.updateLimbCapsules(restSkin.limbCapsules);
       solver.updateSimParams({
         dt: 1 / 140,
-        isMale: avatarGender === 'male',
+        animatedLimbs: false,
         bodyScales: sc,
-        floorY: getAvatarSpec(avatarGender).floorY * sc[3],
+        floorY: av.mesh.floorY * sc[3],
+        invPelvis: restSkin.invPelvisMat,
       });
       viewport.bindSolver(solver);
       simStepsSinceReset = 0;
@@ -671,13 +683,18 @@ async function main(): Promise<void> {
     fpsFrames++;
     fpsAccum += dtMs;
 
-    if (device && viewport) {
+    if (device && viewport && avatars) {
+      const av = avatars[avatarGender];
+      const skin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
+      viewport.updateBoneMatrices(skin.skinMatrices);
+
       const enc = device.createCommandEncoder({ label: 'atelier_frame' });
       if (solver && !simPaused) {
         const sewT = Math.min(1.0, (simStepsSinceReset + 1) / 35);
         const gravScale = 0.2 + 0.8 * Math.min(1.0, Math.max(0.0, (simStepsSinceReset - 12) / 30));
         const sc = currentBodyScales();
         const g = viewport.grab;
+        solver.updateLimbCapsules(skin.limbCapsules);
         solver.updateSimParams({
           dt: 1 / 140,
           gravity: 9.81 * gravScale,
@@ -688,11 +705,13 @@ async function main(): Promise<void> {
           friction: 0.65,
           enableDressForm: true,
           enableFloor: true,
-          isMale: avatarGender === 'male',
-          floorY: getAvatarSpec(avatarGender).floorY * sc[3],
+          animatedLimbs: false,
+          floorY: av.mesh.floorY * sc[3],
           bodyScales: sc,
           grabTarget: g.active ? [g.target[0], g.target[1], g.target[2], g.strength] : [0, 0, 0, 0],
           grabVertexIndex: g.active ? g.vertexIndex : -1,
+          poseVel: [0, 0, 0, 0],
+          invPelvis: skin.invPelvisMat,
         });
         solver.encodeSubstep(enc, qualityConfig[qualityMode].iters);
         simStepsSinceReset++;

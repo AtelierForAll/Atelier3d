@@ -1,4 +1,4 @@
-// Atelier 3D — Smooth-Shaded Studio Cloth + Fit/Tension Heatmap + Sculpted Full-Body Mannequin
+// Atelier 3D — Smooth-Shaded Studio Cloth + Fit/Tension Heatmap + GPU Linear-Blend-Skinned MakeHuman Avatar
 
 struct CameraUniforms {
     view_proj: mat4x4<f32>,
@@ -11,6 +11,9 @@ struct CameraUniforms {
 @group(0) @binding(2) var<storage, read> uvs: array<vec2<f32>>;
 @group(0) @binding(3) var<storage, read> vert_colors: array<vec4<f32>>; // (r, g, b, sheen)
 @group(0) @binding(4) var<storage, read> vert_normals: array<vec4<f32>>; // (nx, ny, nz, strain)
+
+// Skeletal skinning matrices (24 bones, column-major mat4x4) for the avatar pipeline
+@group(1) @binding(0) var<storage, read> bone_mats: array<mat4x4<f32>>;
 
 struct ClothVSOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -87,6 +90,8 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
 struct StaticVSIn {
     @location(0) pos: vec3<f32>,
     @location(1) norm: vec3<f32>,
+    @location(2) joints: vec4<u32>,
+    @location(3) weights: vec4<f32>,
 };
 
 struct StaticVSOut {
@@ -98,9 +103,23 @@ struct StaticVSOut {
 @vertex
 fn static_vs(in: StaticVSIn) -> StaticVSOut {
     var out: StaticVSOut;
-    out.world_pos = in.pos;
-    out.norm = in.norm;
-    out.clip_pos = cam.view_proj * vec4<f32>(in.pos, 1.0);
+    // 3mm inward normal bias prevents curved cloth triangle midpoints from clipping through skin
+    let p_rest = vec4<f32>(in.pos - normalize(in.norm) * 0.003, 1.0);
+    let n_rest = vec4<f32>(normalize(in.norm), 0.0);
+
+    // True 4-bone Linear Blend Skinning (LBS)
+    let m0 = bone_mats[min(in.joints.x, 23u)];
+    let m1 = bone_mats[min(in.joints.y, 23u)];
+    let m2 = bone_mats[min(in.joints.z, 23u)];
+    let m3 = bone_mats[min(in.joints.w, 23u)];
+    let w = in.weights;
+
+    let wp = (m0 * p_rest) * w.x + (m1 * p_rest) * w.y + (m2 * p_rest) * w.z + (m3 * p_rest) * w.w;
+    let wn = (m0 * n_rest) * w.x + (m1 * n_rest) * w.y + (m2 * n_rest) * w.z + (m3 * n_rest) * w.w;
+
+    out.world_pos = wp.xyz;
+    out.norm = normalize(wn.xyz);
+    out.clip_pos = cam.view_proj * vec4<f32>(wp.xyz, 1.0);
     return out;
 }
 

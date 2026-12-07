@@ -322,20 +322,7 @@ export function computeSkinMatrices(rig: RigData, pose: BonePose): SkinOutput {
 // ---------------------------------------------------------------------------
 
 function idlePose(): BonePose {
-  // Natural relaxed studio standing pose (lowers MakeHuman 42.5 deg A-pose arms down to the sides)
-  return {
-    rootTranslation: [0, 0, 0],
-    rotations: {
-      clavicle_l: [0, 0, -0.06],
-      clavicle_r: [0, 0, 0.06],
-      upperarm_l: [0.04, 0, -0.54],
-      upperarm_r: [0.04, 0, 0.54],
-      lowerarm_l: [-0.14, 0, -0.04],
-      lowerarm_r: [-0.14, 0, 0.04],
-      thigh_l: [0, 0, -0.03],
-      thigh_r: [0, 0, 0.03],
-    },
-  };
+  return { rootTranslation: [0, 0, 0], rotations: {} };
 }
 
 function walkPose(t: number): BonePose {
