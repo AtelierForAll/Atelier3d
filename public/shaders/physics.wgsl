@@ -1,5 +1,6 @@
-// Atelier 3D — Analytical cloth incremental potential + stitch energy + Parametric Full-Body Female/Male SDF
-// + 3D Grab spring + Smooth vertex normals + Per-vertex Fit/Tension strain
+// Atelier 3D — Analytical cloth incremental potential + stitch energy
+// + Skeletal Animated MakeHuman 3D SDF (torso) + 8 World-Space Limb Capsules
+// + Bounded 3D Grab + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
 
 struct SimParams {
     // vec4 0: counts
@@ -18,7 +19,7 @@ struct SimParams {
     stitch_k: f32,
     friction: f32,
     // vec4 3: flags & floor
-    flags: u32,        // bit 0: body collider, bit 1: floor collider, bit 2: 0=female 1=male
+    flags: u32,        // bit 0: body collider, bit 1: floor collider, bit 2: animated limbs active
     floor_y: f32,
     gd_lr: f32,
     _pad: f32,
@@ -26,18 +27,16 @@ struct SimParams {
     body_scales: vec4<f32>,
     // vec4 5: 3D grab target (xyz = world target, w = spring stiffness; 0 = inactive)
     grab_target: vec4<f32>,
-    // vec4 6: 3D grab vertex index (x = bitcast<f32>(vertexIdx), yzw = unused)
+    // vec4 6: 3D grab vertex index (x = bitcast<f32>(vertexIdx))
     grab_anchor: vec4<f32>,
     // vec4 7: 3D SDF AABB min (xyz, 0)
     sdf_min: vec4<f32>,
     // vec4 8: 3D SDF AABB max (xyz, 0)
     sdf_max: vec4<f32>,
-    // vec4 9: animation pose0 (rootX, rootY, rootZ, rootYaw)
-    pose0: vec4<f32>,
-    // vec4 10: animation pose1 (legSwing, armSwing, armLift, torsoTwist)
-    pose1: vec4<f32>,
-    // vec4 11: animation root velocity (vx, vy, vz, yawRate) for moving-body friction
+    // vec4 9: root velocity (vx, vy, vz, yawRate) for moving-body friction
     pose_vel: vec4<f32>,
+    // vec4 10..13: inverse pelvis skin matrix (column-major mat4x4)
+    inv_pelvis: mat4x4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: SimParams;
@@ -56,6 +55,7 @@ struct SimParams {
 @group(1) @binding(4) var<storage, read_write> elem_grad: array<vec4<f32>>;
 @group(1) @binding(5) var sdf_tex: texture_3d<f32>;
 @group(1) @binding(6) var sdf_sampler: sampler;
+@group(1) @binding(7) var<storage, read> limb_capsules: array<vec4<f32>>; // 8 pairs: [a.xyz, ra], [b.xyz, rb]
 
 @group(2) @binding(0) var<storage, read> hinges: array<vec4<u32>>;
 @group(2) @binding(1) var<storage, read> hinge_weight: array<f32>;
@@ -71,54 +71,16 @@ fn regional_scale(y_unscaled: f32) -> f32 {
     return (w_hip * params.body_scales.z + w_waist * params.body_scales.y + w_bust * params.body_scales.x + 0.15) / sum;
 }
 
-fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
-    let c = cos(a);
-    let s = sin(a);
-    return vec3<f32>(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+fn sd_tapered_capsule(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, ra: f32, rb: f32) -> f32 {
+    let ba = b - a;
+    let pa = p - a;
+    let h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
+    return length(pa - ba * h) - mix(ra, rb, h);
 }
 
-fn rot_y(v: vec3<f32>, a: f32) -> vec3<f32> {
-    let c = cos(a);
-    let s = sin(a);
-    return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
-}
-
-fn rot_z(v: vec3<f32>, a: f32) -> vec3<f32> {
-    let c = cos(a);
-    let s = sin(a);
-    return vec3<f32>(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
-}
-
-fn inverse_pose(p_world: vec3<f32>) -> vec3<f32> {
-    // 1. Undo root translation + yaw
-    var q = rot_y(p_world - params.pose0.xyz, -params.pose0.w);
-    // 2. Undo torso twist
-    let w_tw = smoothstep(-0.08, 0.32, q.y);
-    q = rot_y(q, -params.pose1.w * w_tw);
-    // 3. Undo alternating leg swing (strictly on legs, zero crotch tear, zero hand overlap)
-    let ax = abs(q.x);
-    let w_leg = (1.0 - smoothstep(-0.28, -0.18, q.y)) * smoothstep(0.015, 0.055, ax) * (1.0 - smoothstep(0.20, 0.26, ax));
-    if (w_leg > 0.001 && abs(params.pose1.x) > 0.001) {
-        let s = select(-1.0, 1.0, q.x >= 0.0);
-        let hip = vec3<f32>(s * 0.095, -0.16, 0.0);
-        q = hip + rot_x(q - hip, -s * params.pose1.x * w_leg);
-    }
-    // 4. Undo arm swing & lift
-    let w_arm = smoothstep(0.17, 0.23, ax) * smoothstep(-0.28, -0.15, q.y);
-    if (w_arm > 0.001 && (abs(params.pose1.y) > 0.001 || abs(params.pose1.z) > 0.001)) {
-        let s = select(-1.0, 1.0, q.x >= 0.0);
-        let sh = vec3<f32>(s * 0.17, 0.34, 0.0);
-        var rel = q - sh;
-        rel = rot_z(rel, -s * params.pose1.z * w_arm);
-        rel = rot_x(rel, s * params.pose1.y * w_arm);
-        q = sh + rel;
-    }
-    return q;
-}
-
-// Hardware trilinear 3D SDF lookup on baked CC0 MakeHuman anatomy with live animation + measurement warp
+// Combined torso 3D SDF (in pelvis space) + 8 animated world-space skeletal limb capsules
 fn avatar_sdf(p_world: vec3<f32>) -> f32 {
-    let p = inverse_pose(p_world);
+    let p = (params.inv_pelvis * vec4<f32>(p_world, 1.0)).xyz;
     let h_scale = params.body_scales.w;
     let y_u = p.y / h_scale;
     let rs = regional_scale(y_u);
@@ -128,7 +90,22 @@ fn avatar_sdf(p_world: vec3<f32>) -> f32 {
     let clamped = clamp(uvw, vec3<f32>(0.0), vec3<f32>(1.0));
     let box_d = length((uvw - clamped) * extent);
     let sampled = textureSampleLevel(sdf_tex, sdf_sampler, clamped, 0.0).r;
-    return (sampled + box_d) * min(rs, h_scale);
+    var d = (sampled + box_d) * min(rs, h_scale);
+
+    // When animated, also collide against the 8 exact skeletal limb capsules in world space
+    if ((params.flags & 4u) != 0u) {
+        // Ignore static rest-pose legs/arms in the SDF below hips/outside shoulders when limbs are moving
+        if (y_u < -0.22 || abs(q.x) > 0.21) {
+            d = max(d, 0.06);
+        }
+        for (var k = 0u; k < 8u; k++) {
+            let ca = limb_capsules[k * 2u];
+            let cb = limb_capsules[k * 2u + 1u];
+            let dc = sd_tapered_capsule(p_world, ca.xyz, cb.xyz, ca.w, cb.w);
+            d = min(d, dc);
+        }
+    }
+    return d;
 }
 
 fn avatar_normal(p: vec3<f32>) -> vec3<f32> {
@@ -191,8 +168,6 @@ fn vertex_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
     var g = m * (x_i - x_in) * inv_dt2;
     g.y += params.gravity * m;
 
-    // Interactive 3D Grab: pull ONLY the single grabbed vertex with a bounded spring
-    // so surrounding cloth follows naturally via elasticity instead of collapsing into a point!
     if (params.grab_target.w > 0.0) {
         let grab_idx = bitcast<u32>(params.grab_anchor.x);
         if (i == grab_idx) {
@@ -211,9 +186,9 @@ fn vertex_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
             let n = avatar_normal(x_i);
             g -= load * n;
             let body_disp = vec3<f32>(
-                params.pose_vel.x + params.pose_vel.w * (x_i.z - params.pose0.z),
+                params.pose_vel.x + params.pose_vel.w * x_i.z,
                 params.pose_vel.y,
-                params.pose_vel.z - params.pose_vel.w * (x_i.x - params.pose0.x),
+                params.pose_vel.z - params.pose_vel.w * x_i.x,
             ) * params.dt;
             let rel = (x_i - x_prev) - body_disp;
             g += friction_grad(rel, n, params.friction * load, params.friction_eps);
@@ -376,7 +351,13 @@ fn finish_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p = pos[i].xyz;
     var v = (c - p) / params.dt;
 
-    // Hard SDF projection guarantees zero skin poke-through on tight seams & curved anatomy
+    // Velocity cap prevents any blow-up when opening new tabs or importing arbitrary SVGs
+    let vlen = length(v);
+    if (vlen > 2.5) {
+        v *= 2.5 / vlen;
+        c = p + v * params.dt;
+    }
+
     if ((params.flags & 1u) != 0u) {
         let gap = avatar_sdf(c);
         let min_clear = params.body_radius * 0.85;
@@ -398,7 +379,6 @@ fn finish_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     pos[i] = vec4<f32>(c, 1.0);
 }
 
-// Post-step silky smooth vertex normals + per-triangle RMS stretch strain for Fit/Tension Heatmap
 @compute @workgroup_size(64)
 fn compute_face_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
     let f = gid.x;
@@ -411,7 +391,6 @@ fn compute_face_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ac = c - a;
     let fnrm = cross(ab, ac);
 
-    // Deformation gradient F = [ab ac] * Dm^-1 -> RMS stretch ratio (1.0 = unstretched)
     let d = dm_inv[f];
     let f0 = ab * d.x + ac * d.y;
     let f1 = ab * d.z + ac * d.w;

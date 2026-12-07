@@ -1,7 +1,7 @@
-// Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, CC0 MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
+// Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
 import type { AvatarMeasurements } from '../types';
-import { buildFullBodyAvatarMesh, type AvatarGender } from './avatar';
-import { deformAvatarVertices, type LoadedAvatarMesh } from './avatarLoader';
+import { type AvatarGender } from './avatar';
+import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
 import type { NedoSolver } from './NedoSolver';
 
 export type Viewport3DTool = 'orbit' | 'grab';
@@ -68,10 +68,12 @@ export class Viewport3D {
   private clothPipeline: GPURenderPipeline;
   private staticPipeline: GPURenderPipeline;
   private camBuf: GPUBuffer;
+  private boneMatsBuf: GPUBuffer;
   private avatarVB: GPUBuffer | null = null;
   private avatarIB: GPUBuffer | null = null;
   private avatarIndexCount = 0;
-  private formBG: GPUBindGroup;
+  private formBG0: GPUBindGroup;
+  private formBG1: GPUBindGroup;
   private clothBG: GPUBindGroup | null = null;
   private depthTex: GPUTexture | null = null;
   private boundSolver: NedoSolver | null = null;
@@ -122,10 +124,12 @@ export class Viewport3D {
         module: mod,
         entryPoint: 'static_vs',
         buffers: [{
-          arrayStride: 24,
+          arrayStride: SKINNED_VERTEX_STRIDE,
           attributes: [
             { shaderLocation: 0, offset: 0, format: 'float32x3' },
             { shaderLocation: 1, offset: 12, format: 'float32x3' },
+            { shaderLocation: 2, offset: 24, format: 'uint8x4' },
+            { shaderLocation: 3, offset: 28, format: 'float32x4' },
           ],
         }],
       },
@@ -135,16 +139,33 @@ export class Viewport3D {
     });
 
     this.camBuf = device.createBuffer({
-      size: 128, // mat4 (64) + 4 * vec4 (64)
+      size: 96, // mat4 (64) + 2 * vec4 (32)
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
-    this.formBG = device.createBindGroup({
+    // 24 column-major identity mat4x4 bone skinning matrices
+    const initBones = new Float32Array(24 * 16);
+    for (let b = 0; b < 24; b++) {
+      initBones[b * 16 + 0] = 1;
+      initBones[b * 16 + 5] = 1;
+      initBones[b * 16 + 10] = 1;
+      initBones[b * 16 + 15] = 1;
+    }
+    this.boneMatsBuf = device.createBuffer({
+      size: initBones.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.boneMatsBuf, 0, initBones);
+
+    this.formBG0 = device.createBindGroup({
       layout: this.staticPipeline.getBindGroupLayout(0),
       entries: [{ binding: 0, resource: { buffer: this.camBuf } }],
     });
+    this.formBG1 = device.createBindGroup({
+      layout: this.staticPipeline.getBindGroupLayout(1),
+      entries: [{ binding: 0, resource: { buffer: this.boneMatsBuf } }],
+    });
 
-    this.rebuildAvatarMesh('female');
     this._attachControls();
   }
 
@@ -154,23 +175,30 @@ export class Viewport3D {
     this.loadedMeshes = meshes;
   }
 
+  updateBoneMatrices(skinMatrices: Float32Array): void {
+    this.device.queue.writeBuffer(
+      this.boneMatsBuf,
+      0,
+      skinMatrices.buffer,
+      skinMatrices.byteOffset,
+      Math.min(skinMatrices.byteLength, 24 * 16 * 4),
+    );
+  }
+
   rebuildAvatarMesh(gender: AvatarGender, measurements?: AvatarMeasurements): void {
     this.avatarGender = gender;
     const loaded = this.loadedMeshes[gender];
-    const vertices = loaded
-      ? deformAvatarVertices(loaded.vertices, gender, measurements)
-      : buildFullBodyAvatarMesh(gender, measurements).vertices;
-    const indices = loaded
-      ? loaded.indices
-      : buildFullBodyAvatarMesh(gender, measurements).indices;
+    if (!loaded) return;
+    const vertBytes = deformSkinnedVertices(loaded, gender, measurements);
+    const indices = loaded.indices;
 
     this.avatarVB?.destroy();
     this.avatarIB?.destroy();
     this.avatarVB = this.device.createBuffer({
-      size: vertices.byteLength,
+      size: vertBytes.byteLength,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
     });
-    this.device.queue.writeBuffer(this.avatarVB, 0, vertices.buffer, vertices.byteOffset, vertices.byteLength);
+    this.device.queue.writeBuffer(this.avatarVB, 0, vertBytes.buffer, vertBytes.byteOffset, vertBytes.byteLength);
     this.avatarIB = this.device.createBuffer({
       size: indices.byteLength,
       usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
@@ -345,9 +373,6 @@ export class Viewport3D {
     }
   }
 
-  pose0: [number, number, number, number] = [0, 0, 0, 0];
-  pose1: [number, number, number, number] = [0, 0, 0, 0];
-
   render(encoder: GPUCommandEncoder, solver: NedoSolver | null, dtSec: number): void {
     this._ensureSize();
     if (this.turntable) {
@@ -359,12 +384,10 @@ export class Viewport3D {
     const view = mat4LookAt(eye, [0, this.targetY, 0], [0, 1, 0]);
     const vp = mat4Mul(proj, view);
 
-    const camData = new Float32Array(32);
+    const camData = new Float32Array(24);
     camData.set(vp, 0);
     camData.set([eye[0], eye[1], eye[2], 1.0], 16);
     camData.set([0.78, 0.72, 0.64, this.heatmapMode ? 1.0 : 0.0], 20);
-    camData.set(this.pose0, 24);
-    camData.set(this.pose1, 28);
     this.device.queue.writeBuffer(this.camBuf, 0, camData);
 
     const rpass = encoder.beginRenderPass({
@@ -384,7 +407,8 @@ export class Viewport3D {
 
     if (this.showDressForm && this.avatarVB && this.avatarIB) {
       rpass.setPipeline(this.staticPipeline);
-      rpass.setBindGroup(0, this.formBG);
+      rpass.setBindGroup(0, this.formBG0);
+      rpass.setBindGroup(1, this.formBG1);
       rpass.setVertexBuffer(0, this.avatarVB);
       rpass.setIndexBuffer(this.avatarIB, 'uint32');
       rpass.drawIndexed(this.avatarIndexCount);

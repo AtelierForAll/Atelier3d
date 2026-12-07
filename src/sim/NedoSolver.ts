@@ -81,6 +81,7 @@ export class NedoSolver {
   private bgFinish1!: GPUBindGroup;
   private sdfTex: GPUTexture | null = null;
   private sdfSampler: GPUSampler;
+  private limbCapsulesBuf: GPUBuffer;
   private sdfMin: [number, number, number] = [-0.5, -1.0, -0.3];
   private sdfMax: [number, number, number] = [0.5, 0.7, 0.3];
   private bgStretch0!: GPUBindGroup;
@@ -134,8 +135,9 @@ export class NedoSolver {
     const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
     const U = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
 
-    this.simParamsBuf = this._emptyBuf(192, U); // 12 x vec4
+    this.simParamsBuf = this._emptyBuf(224, U); // 14 x vec4 (includes mat4x4 inv_pelvis)
     this.nnParamsBuf = this._buf(new Uint32Array([this.numVerts, this.numParts, 0, 0]), U);
+    this.limbCapsulesBuf = this._emptyBuf(8 * 8 * 4, S); // 16 x vec4 (8 limb capsules)
 
     this.posBuf = this._buf(mesh.positions, S);
     this.velBuf = this._buf(mesh.velocities, S);
@@ -229,6 +231,7 @@ export class NedoSolver {
       entries: [
         { binding: 5, resource: this.sdfTex.createView() },
         { binding: 6, resource: this.sdfSampler },
+        { binding: 7, resource: { buffer: this.limbCapsulesBuf } },
       ],
     });
     this.bgFinish1 = this.device.createBindGroup({
@@ -236,6 +239,7 @@ export class NedoSolver {
       entries: [
         { binding: 5, resource: this.sdfTex.createView() },
         { binding: 6, resource: this.sdfSampler },
+        { binding: 7, resource: { buffer: this.limbCapsulesBuf } },
       ],
     });
   }
@@ -473,6 +477,10 @@ export class NedoSolver {
     return !wasPinned;
   }
 
+  updateLimbCapsules(limbCapsules: Float32Array): void {
+    this.device.queue.writeBuffer(this.limbCapsulesBuf, 0, limbCapsules.buffer, limbCapsules.byteOffset, limbCapsules.byteLength);
+  }
+
   updateSimParams({
     dt = 1 / 120,
     gravity = 9.81,
@@ -484,16 +492,15 @@ export class NedoSolver {
     frictionEps = 0.01,
     enableDressForm = true,
     enableFloor = true,
-    avatarGender = 'female' as 'female' | 'male',
+    animatedLimbs = false,
     floorY = -0.96,
     bodyScales = [1, 1, 1, 1] as [number, number, number, number],
     grabTarget = [0, 0, 0, 0] as [number, number, number, number],
     grabVertexIndex = -1,
-    pose0 = [0, 0, 0, 0] as [number, number, number, number],
-    pose1 = [0, 0, 0, 0] as [number, number, number, number],
     poseVel = [0, 0, 0, 0] as [number, number, number, number],
+    invPelvis = null as Float32Array | null,
   } = {}): void {
-    const buf = new ArrayBuffer(192);
+    const buf = new ArrayBuffer(224);
     const u32 = new Uint32Array(buf);
     const f32 = new Float32Array(buf);
 
@@ -512,7 +519,7 @@ export class NedoSolver {
     f32[10] = stitchStiffness;
     f32[11] = friction;
 
-    u32[12] = (enableDressForm ? 1 : 0) | (enableFloor ? 2 : 0) | (avatarGender === 'male' ? 4 : 0);
+    u32[12] = (enableDressForm ? 1 : 0) | (enableFloor ? 2 : 0) | (animatedLimbs ? 4 : 0);
     f32[13] = floorY;
     f32[14] = 0.0001;
     f32[15] = 0.0;
@@ -542,20 +549,17 @@ export class NedoSolver {
     f32[34] = this.sdfMax[2];
     f32[35] = 0.0;
 
-    f32[36] = pose0[0];
-    f32[37] = pose0[1];
-    f32[38] = pose0[2];
-    f32[39] = pose0[3];
+    f32[36] = poseVel[0];
+    f32[37] = poseVel[1];
+    f32[38] = poseVel[2];
+    f32[39] = poseVel[3];
 
-    f32[40] = pose1[0];
-    f32[41] = pose1[1];
-    f32[42] = pose1[2];
-    f32[43] = pose1[3];
-
-    f32[44] = poseVel[0];
-    f32[45] = poseVel[1];
-    f32[46] = poseVel[2];
-    f32[47] = poseVel[3];
+    if (invPelvis && invPelvis.length === 16) {
+      f32.set(invPelvis, 40);
+    } else {
+      // Identity mat4x4
+      f32[40] = 1; f32[45] = 1; f32[50] = 1; f32[55] = 1;
+    }
 
     this.device.queue.writeBuffer(this.simParamsBuf, 0, buf);
   }

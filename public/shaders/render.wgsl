@@ -1,11 +1,9 @@
-// Atelier 3D — Smooth-Shaded Studio Cloth + Fit/Tension Heatmap + Full-Body Avatar Renderer
+// Atelier 3D — Smooth-Shaded Studio Cloth + Fit/Tension Heatmap + GPU Linear-Blend-Skinned MakeHuman Avatar
 
 struct CameraUniforms {
     view_proj: mat4x4<f32>,
     eye_pos: vec4<f32>,
     color: vec4<f32>,       // rgb = avatar color, w = heatmap_blend (0 = fabric, 1 = fit heatmap)
-    pose0: vec4<f32>,       // (rootX, rootY, rootZ, rootYaw)
-    pose1: vec4<f32>,       // (legSwing, armSwing, armLift, torsoTwist)
 };
 
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
@@ -13,6 +11,9 @@ struct CameraUniforms {
 @group(0) @binding(2) var<storage, read> uvs: array<vec2<f32>>;
 @group(0) @binding(3) var<storage, read> vert_colors: array<vec4<f32>>; // (r, g, b, sheen)
 @group(0) @binding(4) var<storage, read> vert_normals: array<vec4<f32>>; // (nx, ny, nz, strain)
+
+// Skeletal skinning matrices (24 bones, column-major mat4x4) for the avatar pipeline
+@group(1) @binding(0) var<storage, read> bone_mats: array<mat4x4<f32>>;
 
 struct ClothVSOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -37,13 +38,12 @@ fn cloth_vs(@builtin(vertex_index) vid: u32) -> ClothVSOut {
     return out;
 }
 
-// Fashion Fit / Tension Map: <0.97 loose blue, 1.00 comfortable emerald, 1.04 snug gold, >=1.09 tight red
 fn strain_heatmap(strain: f32) -> vec3<f32> {
     let t = clamp((strain - 0.96) / 0.14, 0.0, 1.0);
-    let c0 = vec3<f32>(0.16, 0.44, 0.92); // loose / slack
-    let c1 = vec3<f32>(0.18, 0.78, 0.56); // ideal fit (1.00)
-    let c2 = vec3<f32>(0.96, 0.76, 0.18); // snug
-    let c3 = vec3<f32>(0.92, 0.22, 0.20); // tight / high tension
+    let c0 = vec3<f32>(0.16, 0.44, 0.92);
+    let c1 = vec3<f32>(0.18, 0.78, 0.56);
+    let c2 = vec3<f32>(0.96, 0.76, 0.18);
+    let c3 = vec3<f32>(0.92, 0.22, 0.20);
     if (t < 0.33) {
         return mix(c0, c1, t / 0.33);
     } else if (t < 0.67) {
@@ -90,6 +90,8 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
 struct StaticVSIn {
     @location(0) pos: vec3<f32>,
     @location(1) norm: vec3<f32>,
+    @location(2) joints: vec4<u32>,
+    @location(3) weights: vec4<f32>,
 };
 
 struct StaticVSOut {
@@ -98,62 +100,26 @@ struct StaticVSOut {
     @location(1) norm: vec3<f32>,
 };
 
-fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
-    let c = cos(a);
-    let s = sin(a);
-    return vec3<f32>(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
-}
-
-fn rot_y(v: vec3<f32>, a: f32) -> vec3<f32> {
-    let c = cos(a);
-    let s = sin(a);
-    return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
-}
-
-fn rot_z(v: vec3<f32>, a: f32) -> vec3<f32> {
-    let c = cos(a);
-    let s = sin(a);
-    return vec3<f32>(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
-}
-
 @vertex
 fn static_vs(in: StaticVSIn) -> StaticVSOut {
     var out: StaticVSOut;
     // 3mm inward normal bias prevents curved cloth triangle midpoints from clipping through skin
-    var p = in.pos - normalize(in.norm) * 0.003;
-    var n = normalize(in.norm);
+    let p_rest = vec4<f32>(in.pos - normalize(in.norm) * 0.003, 1.0);
+    let n_rest = vec4<f32>(normalize(in.norm), 0.0);
 
-    // Forward pose matching physics.wgsl inverse_pose() — clean disjoint masks for arms & legs
-    let ax = abs(p.x);
-    let w_arm = smoothstep(0.17, 0.23, ax) * smoothstep(-0.28, -0.15, p.y);
-    if (w_arm > 0.001) {
-        let s = select(-1.0, 1.0, p.x >= 0.0);
-        let sh = vec3<f32>(s * 0.17, 0.34, 0.0);
-        var rel = p - sh;
-        rel = rot_x(rel, -s * cam.pose1.y * w_arm);
-        rel = rot_z(rel, s * cam.pose1.z * w_arm);
-        p = sh + rel;
-        n = rot_z(rot_x(n, -s * cam.pose1.y * w_arm), s * cam.pose1.z * w_arm);
-    }
+    // True 4-bone Linear Blend Skinning (LBS)
+    let m0 = bone_mats[min(in.joints.x, 23u)];
+    let m1 = bone_mats[min(in.joints.y, 23u)];
+    let m2 = bone_mats[min(in.joints.z, 23u)];
+    let m3 = bone_mats[min(in.joints.w, 23u)];
+    let w = in.weights;
 
-    let w_leg = (1.0 - smoothstep(-0.28, -0.18, p.y)) * smoothstep(0.015, 0.055, ax) * (1.0 - smoothstep(0.20, 0.26, ax));
-    if (w_leg > 0.001) {
-        let s = select(-1.0, 1.0, p.x >= 0.0);
-        let hip = vec3<f32>(s * 0.095, -0.16, 0.0);
-        p = hip + rot_x(p - hip, s * cam.pose1.x * w_leg);
-        n = rot_x(n, s * cam.pose1.x * w_leg);
-    }
+    let wp = (m0 * p_rest) * w.x + (m1 * p_rest) * w.y + (m2 * p_rest) * w.z + (m3 * p_rest) * w.w;
+    let wn = (m0 * n_rest) * w.x + (m1 * n_rest) * w.y + (m2 * n_rest) * w.z + (m3 * n_rest) * w.w;
 
-    let w_tw = smoothstep(-0.08, 0.32, p.y);
-    p = rot_y(p, cam.pose1.w * w_tw);
-    n = rot_y(n, cam.pose1.w * w_tw);
-
-    p = rot_y(p, cam.pose0.w) + cam.pose0.xyz;
-    n = rot_y(n, cam.pose0.w);
-
-    out.world_pos = p;
-    out.norm = n;
-    out.clip_pos = cam.view_proj * vec4<f32>(p, 1.0);
+    out.world_pos = wp.xyz;
+    out.norm = normalize(wn.xyz);
+    out.clip_pos = cam.view_proj * vec4<f32>(wp.xyz, 1.0);
     return out;
 }
 
