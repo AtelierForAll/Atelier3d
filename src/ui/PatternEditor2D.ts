@@ -1085,13 +1085,14 @@ export class PatternEditor2D {
       if (length * this.scale < 34) continue;
 
       const mid = this.screenOf(cubicPoint(segment, 0.5));
-      let nx = mid.x - centerScreen.x;
-      let ny = mid.y - centerScreen.y;
+      const tangent = cubicTangent(segment, 0.5);
+      // Use true perpendicular to the edge tangent, oriented outward from panel centroid
+      let nx = tangent.y;
+      let ny = tangent.x; // screen Y is flipped, so screen tangent is (tx, -ty) and perp is (ty, tx)
       let normalLength = Math.hypot(nx, ny);
       if (normalLength < 1e-4) {
-        const tangent = cubicTangent(segment, 0.5);
-        nx = tangent.y;
-        ny = -tangent.x;
+        nx = mid.x - centerScreen.x;
+        ny = mid.y - centerScreen.y;
         normalLength = Math.hypot(nx, ny);
       }
       if (normalLength < 1e-4) {
@@ -1100,10 +1101,17 @@ export class PatternEditor2D {
       } else {
         nx /= normalLength;
         ny /= normalLength;
+        // Ensure it points outward away from the panel centroid
+        const toOutX = mid.x - centerScreen.x;
+        const toOutY = mid.y - centerScreen.y;
+        if (nx * toOutX + ny * toOutY < 0) {
+          nx = -nx;
+          ny = -ny;
+        }
       }
 
-      const labelX = mid.x + nx * 20;
-      const labelY = mid.y + ny * 20;
+      const labelX = mid.x + nx * 32;
+      const labelY = mid.y + ny * 32;
       const text = `${length.toFixed(1)} cm`;
 
       ctx.font = this.uiFont(9.5, 600);
@@ -1927,10 +1935,10 @@ export class PatternEditor2D {
       const box = this.edgeLabelHits[i];
       if (
         box &&
-        screenX >= box.x - 2 &&
-        screenX <= box.x + box.w + 2 &&
-        screenY >= box.y - 2 &&
-        screenY <= box.y + box.h + 2
+        screenX >= box.x &&
+        screenX <= box.x + box.w &&
+        screenY >= box.y &&
+        screenY <= box.y + box.h
       ) {
         return box;
       }
@@ -2063,13 +2071,6 @@ export class PatternEditor2D {
   }
 
   private handleSelectPointerDown(event: PointerEvent, position: ScreenPoint): void {
-    const labelHit = this.hitEdgeLabel(position.x, position.y);
-    if (labelHit) {
-      event.preventDefault();
-      this.openEdgeLengthEditor(labelHit);
-      return;
-    }
-
     const selected = this.getSelectedPanel();
 
     if (selected) {
@@ -2125,6 +2126,13 @@ export class PatternEditor2D {
           return;
         }
       }
+    }
+
+    const labelHit = this.hitEdgeLabel(position.x, position.y);
+    if (labelHit) {
+      event.preventDefault();
+      this.openEdgeLengthEditor(labelHit);
+      return;
     }
 
     this.selectedPointIndex = null;
@@ -2492,10 +2500,6 @@ export class PatternEditor2D {
       this.canvas.style.cursor = 'crosshair';
       return;
     }
-    if (this.hitEdgeLabel(position.x, position.y)) {
-      this.canvas.style.cursor = 'text';
-      return;
-    }
     const selected = this.getSelectedPanel();
     if (selected) {
       if (this.hitHandle(selected, position.x, position.y)) {
@@ -2506,6 +2510,10 @@ export class PatternEditor2D {
         this.canvas.style.cursor = 'pointer';
         return;
       }
+    }
+    if (this.hitEdgeLabel(position.x, position.y)) {
+      this.canvas.style.cursor = 'text';
+      return;
     }
     const panel = this.hitPanelAt(position.x, position.y);
     if (panel) {
