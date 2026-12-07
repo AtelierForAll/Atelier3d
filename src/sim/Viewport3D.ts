@@ -1,6 +1,7 @@
-// Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Parametric Avatars, Fit Heatmap, PNG Snapshot)
+// Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, CC0 MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
 import type { AvatarMeasurements } from '../types';
 import { buildFullBodyAvatarMesh, type AvatarGender } from './avatar';
+import { deformAvatarVertices, type LoadedAvatarMesh } from './avatarLoader';
 import type { NedoSolver } from './NedoSolver';
 
 export type Viewport3DTool = 'orbit' | 'grab';
@@ -149,22 +150,35 @@ export class Viewport3D {
     this._attachControls();
   }
 
+  private loadedMeshes: Partial<Record<AvatarGender, LoadedAvatarMesh>> = {};
+
+  setLoadedAvatarMeshes(meshes: Partial<Record<AvatarGender, LoadedAvatarMesh>>): void {
+    this.loadedMeshes = meshes;
+  }
+
   rebuildAvatarMesh(gender: AvatarGender, measurements?: AvatarMeasurements): void {
     this.avatarGender = gender;
-    const m = buildFullBodyAvatarMesh(gender, measurements);
+    const loaded = this.loadedMeshes[gender];
+    const vertices = loaded
+      ? deformAvatarVertices(loaded.vertices, gender, measurements)
+      : buildFullBodyAvatarMesh(gender, measurements).vertices;
+    const indices = loaded
+      ? loaded.indices
+      : buildFullBodyAvatarMesh(gender, measurements).indices;
+
     this.avatarVB?.destroy();
     this.avatarIB?.destroy();
     this.avatarVB = this.device.createBuffer({
-      size: m.vertices.byteLength,
+      size: vertices.byteLength,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
     });
-    this.device.queue.writeBuffer(this.avatarVB, 0, m.vertices.buffer);
+    this.device.queue.writeBuffer(this.avatarVB, 0, vertices.buffer, vertices.byteOffset, vertices.byteLength);
     this.avatarIB = this.device.createBuffer({
-      size: m.indices.byteLength,
+      size: indices.byteLength,
       usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
     });
-    this.device.queue.writeBuffer(this.avatarIB, 0, m.indices.buffer);
-    this.avatarIndexCount = m.indices.length;
+    this.device.queue.writeBuffer(this.avatarIB, 0, indices.buffer, indices.byteOffset, indices.byteLength);
+    this.avatarIndexCount = indices.length;
   }
 
   private _cameraBasis(): {

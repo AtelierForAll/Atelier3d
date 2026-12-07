@@ -1,5 +1,6 @@
-// Atelier 3D — Multi-Panel Garment + Stitch WebGPU NeDO Solver
+// Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import type { GarmentMeshData } from '../types';
+import type { LoadedAvatarSdf } from './avatarLoader';
 
 const MAX_PARTS = 128;
 const INITIAL_SCALE = 1e-4;
@@ -76,6 +77,11 @@ export class NedoSolver {
 
   private bgPrepare!: GPUBindGroup;
   private bgVertGrad!: GPUBindGroup;
+  private bgVertGrad1!: GPUBindGroup;
+  private sdfTex: GPUTexture | null = null;
+  private sdfSampler: GPUSampler;
+  private sdfMin: [number, number, number] = [-0.5, -1.0, -0.3];
+  private sdfMax: [number, number, number] = [0.5, 0.7, 0.3];
   private bgStretch0!: GPUBindGroup;
   private bgStretch1!: GPUBindGroup;
   private bgBend0!: GPUBindGroup;
@@ -115,6 +121,7 @@ export class NedoSolver {
     shaders: NedoShaderBundle,
     weightsF32: Float32Array,
     mesh: GarmentMeshData,
+    avatarSdf: LoadedAvatarSdf,
   ) {
     this.device = device;
     this.numVerts = mesh.numVerts;
@@ -126,7 +133,7 @@ export class NedoSolver {
     const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
     const U = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
 
-    this.simParamsBuf = this._emptyBuf(112, U); // 7 x vec4
+    this.simParamsBuf = this._emptyBuf(144, U); // 9 x vec4
     this.nnParamsBuf = this._buf(new Uint32Array([this.numVerts, this.numParts, 0, 0]), U);
 
     this.posBuf = this._buf(mesh.positions, S);
@@ -186,8 +193,43 @@ export class NedoSolver {
     initScalars[3] = logInit;
     this.scalarsBuf = this._buf(initScalars, S);
 
+    this.sdfSampler = this.device.createSampler({
+      magFilter: 'linear',
+      minFilter: 'linear',
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
+      addressModeW: 'clamp-to-edge',
+    });
+
     this._createPipelines(shaders);
     this._createBindGroups();
+    this.setAvatarSdf(avatarSdf);
+  }
+
+  setAvatarSdf(sdf: LoadedAvatarSdf): void {
+    this.sdfTex?.destroy();
+    this.sdfMin = [...sdf.min];
+    this.sdfMax = [...sdf.max];
+    this.sdfTex = this.device.createTexture({
+      label: 'avatar_sdf_3d',
+      size: [sdf.nx, sdf.ny, sdf.nz],
+      dimension: '3d',
+      format: 'r16float',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    this.device.queue.writeTexture(
+      { texture: this.sdfTex },
+      sdf.dataF16.buffer,
+      { offset: sdf.dataF16.byteOffset, bytesPerRow: sdf.nx * 2, rowsPerImage: sdf.ny },
+      [sdf.nx, sdf.ny, sdf.nz],
+    );
+    this.bgVertGrad1 = this.device.createBindGroup({
+      layout: this.pVertGrad.getBindGroupLayout(1),
+      entries: [
+        { binding: 5, resource: this.sdfTex.createView() },
+        { binding: 6, resource: this.sdfSampler },
+      ],
+    });
   }
 
   private _buf(data: ArrayBufferView, usage: GPUBufferUsageFlags): GPUBuffer {
@@ -440,7 +482,7 @@ export class NedoSolver {
     grabTarget = [0, 0, 0, 0] as [number, number, number, number],
     grabAnchor = [0, 0, 0, 0.08] as [number, number, number, number],
   } = {}): void {
-    const buf = new ArrayBuffer(112);
+    const buf = new ArrayBuffer(144);
     const u32 = new Uint32Array(buf);
     const f32 = new Float32Array(buf);
 
@@ -479,6 +521,16 @@ export class NedoSolver {
     f32[26] = grabAnchor[2];
     f32[27] = grabAnchor[3];
 
+    f32[28] = this.sdfMin[0];
+    f32[29] = this.sdfMin[1];
+    f32[30] = this.sdfMin[2];
+    f32[31] = 0.0;
+
+    f32[32] = this.sdfMax[0];
+    f32[33] = this.sdfMax[1];
+    f32[34] = this.sdfMax[2];
+    f32[35] = 0.0;
+
     this.device.queue.writeBuffer(this.simParamsBuf, 0, buf);
   }
 
@@ -515,6 +567,7 @@ export class NedoSolver {
     for (let it = 0; it < iterations; it++) {
       pass.setPipeline(this.pVertGrad);
       pass.setBindGroup(0, this.bgVertGrad);
+      pass.setBindGroup(1, this.bgVertGrad1);
       pass.dispatchWorkgroups(wgVerts);
 
       pass.setPipeline(this.pStretchGrad);
@@ -582,6 +635,8 @@ export class NedoSolver {
   }
 
   destroy(): void {
+    this.sdfTex?.destroy();
+    this.sdfTex = null;
     for (const b of this.allBuffers) b.destroy();
     this.allBuffers = [];
   }

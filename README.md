@@ -30,4 +30,5 @@ npm run build
 ## Acknowledgements & License
 
 - Pretrained neural optimizer weights (`public/weights.bin`) and analytical cloth energy formulation are adapted from [Neural Deformable Optimizer (NeDO)](https://github.com/zhojyu/nedo) by Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, and Anka He Chen (Apache License 2.0).
+- Realistic female & male full-body avatar meshes (`public/avatars/*.bin`, `*.sdf`) are baked from the [MakeHuman / MPFB2](https://github.com/makehumancommunity/mpfb2) base mesh and macrodetail targets (CC0 1.0 Public Domain).
 - Licensed under the [Apache License 2.0](LICENSE).

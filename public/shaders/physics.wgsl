@@ -28,6 +28,10 @@ struct SimParams {
     grab_target: vec4<f32>,
     // vec4 6: 3D grab anchor (xyz = grabbed cloth point, w = falloff radius in meters)
     grab_anchor: vec4<f32>,
+    // vec4 7: 3D SDF AABB min (xyz, 0)
+    sdf_min: vec4<f32>,
+    // vec4 8: 3D SDF AABB max (xyz, 0)
+    sdf_max: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: SimParams;
@@ -44,25 +48,14 @@ struct SimParams {
 @group(1) @binding(2) var<storage, read> face_area: array<f32>;
 @group(1) @binding(3) var<storage, read> face_mat: array<vec4<f32>>; // (mu, bulk, slope, 0)
 @group(1) @binding(4) var<storage, read_write> elem_grad: array<vec4<f32>>;
+@group(1) @binding(5) var sdf_tex: texture_3d<f32>;
+@group(1) @binding(6) var sdf_sampler: sampler;
 
 @group(2) @binding(0) var<storage, read> hinges: array<vec4<u32>>;
 @group(2) @binding(1) var<storage, read> hinge_weight: array<f32>;
 @group(2) @binding(2) var<storage, read> stitches: array<vec2<u32>>;
 @group(2) @binding(3) var<storage, read> vert_elem_ptr: array<u32>;
 @group(2) @binding(4) var<storage, read> vert_elem_slots: array<u32>;
-
-fn smin(a: f32, b: f32, k: f32) -> f32 {
-    let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-    return mix(b, a, h) - k * h * (1.0 - h);
-}
-
-fn sd_tapered_capsule(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, ra: f32, rb: f32) -> f32 {
-    let ba = b - a;
-    let pa = p - a;
-    let h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
-    let r = mix(ra, rb, h);
-    return length(pa - ba * h) - r;
-}
 
 fn regional_scale(y_unscaled: f32) -> f32 {
     let w_hip = exp(-((y_unscaled + 0.18) * (y_unscaled + 0.18)) / 0.018);
@@ -72,113 +65,25 @@ fn regional_scale(y_unscaled: f32) -> f32 {
     return (w_hip * params.body_scales.z + w_waist * params.body_scales.y + w_bust * params.body_scales.x + 0.15) / sum;
 }
 
-fn torso_radii(y: f32, is_male: bool) -> vec3<f32> {
-    if (is_male) {
-        let yc = clamp(y, -0.24, 0.48);
-        var rx: f32 = 0.150;
-        var rz: f32 = 0.108;
-        if (yc < -0.14) {
-            let t = smoothstep(-0.24, -0.14, yc);
-            rx = mix(0.168, 0.175, t);
-            rz = mix(0.112, 0.118, t);
-        } else if (yc < 0.02) {
-            let t = smoothstep(-0.14, 0.02, yc);
-            rx = mix(0.175, 0.152, t);
-            rz = mix(0.118, 0.108, t);
-        } else if (yc < 0.24) {
-            let t = smoothstep(0.02, 0.24, yc);
-            rx = mix(0.152, 0.195, t);
-            rz = mix(0.108, 0.128, t);
-        } else if (yc < 0.37) {
-            let t = smoothstep(0.24, 0.37, yc);
-            rx = mix(0.195, 0.212, t);
-            rz = mix(0.128, 0.096, t);
-        } else {
-            let t = smoothstep(0.37, 0.48, yc);
-            rx = mix(0.212, 0.062, t);
-            rz = mix(0.096, 0.058, t);
-        }
-        let cz = 0.008 * exp(-((y - 0.22) * (y - 0.22)) / 0.016);
-        return vec3<f32>(rx, rz, cz);
-    }
-
-    let yc = clamp(y, -0.24, 0.45);
-    var rx: f32 = 0.125;
-    var rz: f32 = 0.095;
-    if (yc < -0.15) {
-        let t = smoothstep(-0.24, -0.15, yc);
-        rx = mix(0.175, 0.186, t);
-        rz = mix(0.118, 0.128, t);
-    } else if (yc < 0.0) {
-        let t = smoothstep(-0.15, 0.0, yc);
-        rx = mix(0.186, 0.125, t);
-        rz = mix(0.128, 0.095, t);
-    } else if (yc < 0.19) {
-        let t = smoothstep(0.0, 0.19, yc);
-        rx = mix(0.125, 0.168, t);
-        rz = mix(0.095, 0.132, t);
-    } else if (yc < 0.34) {
-        let t = smoothstep(0.19, 0.34, yc);
-        rx = mix(0.168, 0.176, t);
-        rz = mix(0.132, 0.090, t);
-    } else {
-        let t = smoothstep(0.34, 0.45, yc);
-        rx = mix(0.176, 0.054, t);
-        rz = mix(0.090, 0.052, t);
-    }
-    let bz = 0.014 * exp(-((y - 0.18) * (y - 0.18)) / 0.012);
-    return vec3<f32>(rx, rz, bz);
-}
-
-fn avatar_sdf(p: vec3<f32>, is_male: bool) -> f32 {
+// Hardware trilinear 3D SDF lookup on baked CC0 MakeHuman anatomy with live parametric measurement warp
+fn avatar_sdf(p: vec3<f32>) -> f32 {
     let h_scale = params.body_scales.w;
     let y_u = p.y / h_scale;
     let rs = regional_scale(y_u);
-    let tr = torso_radii(y_u, is_male) * rs;
-    let qz = p.z - tr.z;
-    let ex = p.x / tr.x;
-    let ez = qz / tr.y;
-    let k0 = length(vec2<f32>(ex, ez));
-    let k1 = length(vec2<f32>(ex / tr.x, ez / tr.y));
-    let radial = select(-min(tr.x, tr.y), k0 * (k0 - 1.0) / max(k1, 1e-6), k0 > 1e-6);
-    let top_y = select(0.45, 0.48, is_male) * h_scale;
-    let bot_y = -0.24 * h_scale;
-    let dy = max(bot_y - p.y, p.y - top_y);
-    var d = length(max(vec2<f32>(radial, dy), vec2<f32>(0.0))) + min(max(radial, dy), 0.0);
-
-    let pm = vec3<f32>(abs(p.x), p.y, p.z);
-    let arm_x = max(0.95, (params.body_scales.x + 1.0) * 0.5);
-    let leg_x = max(0.92, (params.body_scales.z + 1.0) * 0.5);
-    let arm_r = sqrt(params.body_scales.x);
-    let leg_r = sqrt(params.body_scales.z);
-
-    if (is_male) {
-        let d_uarm = sd_tapered_capsule(pm, vec3<f32>(0.205 * arm_x, 0.36 * h_scale, -0.005), vec3<f32>(0.285 * arm_x, 0.09 * h_scale, -0.015), 0.056 * arm_r, 0.046 * arm_r);
-        let d_farm = sd_tapered_capsule(pm, vec3<f32>(0.285 * arm_x, 0.09 * h_scale, -0.015), vec3<f32>(0.345 * arm_x, -0.17 * h_scale, 0.02), 0.044 * arm_r, 0.030 * arm_r);
-        let d_thigh = sd_tapered_capsule(pm, vec3<f32>(0.095 * leg_x, -0.19 * h_scale, 0.0), vec3<f32>(0.105 * leg_x, -0.58 * h_scale, 0.008), 0.088 * leg_r, 0.058 * leg_r);
-        let d_calf = sd_tapered_capsule(pm, vec3<f32>(0.105 * leg_x, -0.58 * h_scale, 0.008), vec3<f32>(0.108 * leg_x, -0.98 * h_scale, -0.012), 0.056 * leg_r, 0.037 * leg_r);
-        d = smin(d, d_uarm, 0.025);
-        d = min(d, d_farm);
-        d = smin(d, d_thigh, 0.025);
-        d = min(d, d_calf);
-    } else {
-        let d_uarm = sd_tapered_capsule(pm, vec3<f32>(0.178 * arm_x, 0.34 * h_scale, -0.005), vec3<f32>(0.255 * arm_x, 0.08 * h_scale, -0.012), 0.046 * arm_r, 0.038 * arm_r);
-        let d_farm = sd_tapered_capsule(pm, vec3<f32>(0.255 * arm_x, 0.08 * h_scale, -0.012), vec3<f32>(0.310 * arm_x, -0.16 * h_scale, 0.02), 0.037 * arm_r, 0.025 * arm_r);
-        let d_thigh = sd_tapered_capsule(pm, vec3<f32>(0.094 * leg_x, -0.19 * h_scale, 0.0), vec3<f32>(0.098 * leg_x, -0.55 * h_scale, 0.008), 0.084 * leg_r, 0.052 * leg_r);
-        let d_calf = sd_tapered_capsule(pm, vec3<f32>(0.098 * leg_x, -0.55 * h_scale, 0.008), vec3<f32>(0.100 * leg_x, -0.92 * h_scale, -0.010), 0.050 * leg_r, 0.032 * leg_r);
-        d = smin(d, d_uarm, 0.022);
-        d = min(d, d_farm);
-        d = smin(d, d_thigh, 0.022);
-        d = min(d, d_calf);
-    }
-    return d;
+    let q = vec3<f32>(p.x / rs, y_u, p.z / rs);
+    let extent = max(params.sdf_max.xyz - params.sdf_min.xyz, vec3<f32>(1e-4));
+    let uvw = (q - params.sdf_min.xyz) / extent;
+    let clamped = clamp(uvw, vec3<f32>(0.0), vec3<f32>(1.0));
+    let box_d = length((uvw - clamped) * extent);
+    let sampled = textureSampleLevel(sdf_tex, sdf_sampler, clamped, 0.0).r;
+    return (sampled + box_d) * min(rs, h_scale);
 }
 
-fn avatar_normal(p: vec3<f32>, is_male: bool) -> vec3<f32> {
-    let e = 0.002;
-    let gx = avatar_sdf(p + vec3<f32>(e, 0.0, 0.0), is_male) - avatar_sdf(p - vec3<f32>(e, 0.0, 0.0), is_male);
-    let gy = avatar_sdf(p + vec3<f32>(0.0, e, 0.0), is_male) - avatar_sdf(p - vec3<f32>(0.0, e, 0.0), is_male);
-    let gz = avatar_sdf(p + vec3<f32>(0.0, 0.0, e), is_male) - avatar_sdf(p - vec3<f32>(0.0, 0.0, e), is_male);
+fn avatar_normal(p: vec3<f32>) -> vec3<f32> {
+    let e = 0.004;
+    let gx = avatar_sdf(p + vec3<f32>(e, 0.0, 0.0)) - avatar_sdf(p - vec3<f32>(e, 0.0, 0.0));
+    let gy = avatar_sdf(p + vec3<f32>(0.0, e, 0.0)) - avatar_sdf(p - vec3<f32>(0.0, e, 0.0));
+    let gz = avatar_sdf(p + vec3<f32>(0.0, 0.0, e)) - avatar_sdf(p - vec3<f32>(0.0, 0.0, e));
     let g = vec3<f32>(gx, gy, gz);
     let len = length(g);
     return select(vec3<f32>(0.0, 1.0, 0.0), g / len, len > 1e-8);
@@ -245,11 +150,10 @@ fn vertex_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     if ((params.flags & 1u) != 0u) {
-        let is_male = (params.flags & 4u) != 0u;
-        let gap = avatar_sdf(x_i, is_male);
+        let gap = avatar_sdf(x_i);
         let load = contact_load(gap, params.body_radius, params.body_k);
         if (load > 0.0) {
-            let n = avatar_normal(x_i, is_male);
+            let n = avatar_normal(x_i);
             g -= load * n;
             let rel = x_i - x_prev;
             g += friction_grad(rel, n, params.friction * load, params.friction_eps);
