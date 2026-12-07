@@ -31,6 +31,16 @@ interface EdgeHit {
   distance: number;
 }
 
+interface EdgeLabelHit {
+  panelId: string;
+  edgeIndex: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  length: number;
+}
+
 interface PanelDrag {
   kind: 'panel';
   panelId: string;
@@ -378,6 +388,8 @@ export class PatternEditor2D {
   private destroyed = false;
   private selectedPointIndex: number | null = null;
   private symmetryMode = false;
+  private edgeLabelHits: EdgeLabelHit[] = [];
+  private activeLengthInput: HTMLInputElement | null = null;
 
   constructor(container: HTMLElement, callbacks: PatternEditorCallbacks) {
     this.container = container;
@@ -618,6 +630,7 @@ export class PatternEditor2D {
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('keydown', this.handleKeyDown);
 
+    this.closeEdgeLengthEditor();
     this.canvas.remove();
     if (this.adjustedContainerPosition) {
       this.container.style.position = '';
@@ -678,6 +691,7 @@ export class PatternEditor2D {
     const width = this.cssWidth;
     const height = this.cssHeight;
     if (width <= 0 || height <= 0) return;
+    this.edgeLabelHits = [];
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.globalAlpha = 1;
@@ -1095,24 +1109,38 @@ export class PatternEditor2D {
       const textWidth = ctx.measureText(text).width;
       const boxWidth = textWidth + 12;
       const boxHeight = 16;
+      const boxLeft = labelX - boxWidth / 2;
+      const boxTop = labelY - boxHeight / 2;
 
-      roundedRectPath(
-        ctx,
-        labelX - boxWidth / 2,
-        labelY - boxHeight / 2,
-        boxWidth,
-        boxHeight,
-        8,
-      );
-      ctx.fillStyle = 'rgba(9, 14, 21, 0.88)';
+      this.edgeLabelHits.push({
+        panelId: panel.id,
+        edgeIndex,
+        x: boxLeft,
+        y: boxTop,
+        w: boxWidth,
+        h: boxHeight,
+        length,
+      });
+
+      const pointer = this.pointerScreen;
+      const hovered =
+        this.tool === 'select' &&
+        pointer !== null &&
+        pointer.x >= boxLeft &&
+        pointer.x <= boxLeft + boxWidth &&
+        pointer.y >= boxTop &&
+        pointer.y <= boxTop + boxHeight;
+
+      roundedRectPath(ctx, boxLeft, boxTop, boxWidth, boxHeight, 8);
+      ctx.fillStyle = hovered ? 'rgba(18, 32, 48, 0.96)' : 'rgba(9, 14, 21, 0.88)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(122, 170, 220, 0.22)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = hovered ? '#6fd7ff' : 'rgba(122, 170, 220, 0.22)';
+      ctx.lineWidth = hovered ? 1.4 : 1;
       ctx.stroke();
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(202, 228, 255, 0.96)';
+      ctx.fillStyle = hovered ? '#ffffff' : 'rgba(202, 228, 255, 0.96)';
       ctx.fillText(text, labelX, labelY + 0.5);
     }
     ctx.restore();
@@ -1863,7 +1891,154 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  private hitEdgeLabel(screenX: number, screenY: number): EdgeLabelHit | null {
+    for (let i = this.edgeLabelHits.length - 1; i >= 0; i -= 1) {
+      const box = this.edgeLabelHits[i];
+      if (
+        box &&
+        screenX >= box.x - 2 &&
+        screenX <= box.x + box.w + 2 &&
+        screenY >= box.y - 2 &&
+        screenY <= box.y + box.h + 2
+      ) {
+        return box;
+      }
+    }
+    return null;
+  }
+
+  private closeEdgeLengthEditor(): void {
+    if (this.activeLengthInput) {
+      this.activeLengthInput.remove();
+      this.activeLengthInput = null;
+    }
+  }
+
+  private openEdgeLengthEditor(hit: EdgeLabelHit): void {
+    this.closeEdgeLengthEditor();
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = hit.length.toFixed(1);
+    input.setAttribute('aria-label', 'Edge length in cm');
+    const w = Math.max(58, Math.round(hit.w + 14));
+    const h = 22;
+    const cx = hit.x + hit.w / 2;
+    const cy = hit.y + hit.h / 2;
+    Object.assign(input.style, {
+      position: 'absolute',
+      left: `${Math.round(clamp(cx - w / 2, 4, Math.max(4, this.cssWidth - w - 4)))}px`,
+      top: `${Math.round(clamp(cy - h / 2, 4, Math.max(4, this.cssHeight - h - 4)))}px`,
+      width: `${w}px`,
+      height: `${h}px`,
+      padding: '0 6px',
+      borderRadius: '8px',
+      border: '1.5px solid #6fd7ff',
+      background: '#0c1622',
+      color: '#ffffff',
+      font: this.uiFont(11, 600),
+      textAlign: 'center',
+      outline: 'none',
+      zIndex: '20',
+      boxSizing: 'border-box',
+      boxShadow: '0 4px 14px rgba(0, 0, 0, 0.55)',
+    });
+
+    let finished = false;
+    const commit = () => {
+      if (finished) return;
+      finished = true;
+      const raw = input.value.replace(/cm/gi, '').trim();
+      const parsed = Number.parseFloat(raw);
+      this.closeEdgeLengthEditor();
+      if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 500) {
+        const panel = this.findPanel(hit.panelId);
+        if (panel && this.setEdgeLength(panel, hit.edgeIndex, parsed)) {
+          this.emitChange(true);
+          this.requestRender();
+        }
+      }
+      this.canvas.focus({ preventScroll: true });
+    };
+    const cancel = () => {
+      if (finished) return;
+      finished = true;
+      this.closeEdgeLengthEditor();
+      this.canvas.focus({ preventScroll: true });
+    };
+
+    input.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        commit();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        cancel();
+      }
+    });
+    input.addEventListener('blur', commit);
+    input.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+
+    this.container.appendChild(input);
+    this.activeLengthInput = input;
+    input.focus();
+    input.select();
+  }
+
+  private setEdgeLength(panel: PatternPanel, edgeIndex: number, targetLen: number): boolean {
+    const count = panel.points.length;
+    if (count < 2) return false;
+    const i0 = modIndex(edgeIndex, count);
+    const i1 = modIndex(edgeIndex + 1, count);
+    const a = panel.points[i0];
+    const b = panel.points[i1];
+    if (!a || !b) return false;
+
+    const curLen = this.edgeLength(panel, edgeIndex);
+    if (!(curLen > 1e-4)) return false;
+    const ratio = targetLen / curLen;
+    if (Math.abs(ratio - 1) < 1e-4) return false;
+
+    // If this edge is centered symmetrically across x = 0 (e.g. waist or hem), scale both ends around midpoint
+    const symmetricHorizontal =
+      Math.abs(a.x + b.x) < 0.35 && Math.abs(a.y - b.y) < 0.35 && Math.abs(b.x - a.x) > 0.5;
+    if (symmetricHorizontal) {
+      const mx = (a.x + b.x) * 0.5;
+      const my = (a.y + b.y) * 0.5;
+      a.x = roundCm(mx + (a.x - mx) * ratio);
+      a.y = roundCm(my + (a.y - my) * ratio);
+      b.x = roundCm(mx + (b.x - mx) * ratio);
+      b.y = roundCm(my + (b.y - my) * ratio);
+    } else {
+      const mirrorIdx = this.symmetryMode ? this.findMirrorPointIndex(panel, i1) : null;
+      b.x = roundCm(a.x + (b.x - a.x) * ratio);
+      b.y = roundCm(a.y + (b.y - a.y) * ratio);
+      if (mirrorIdx !== null && mirrorIdx !== i0) {
+        const m = panel.points[mirrorIdx];
+        if (m) {
+          m.x = -b.x;
+          m.y = b.y;
+        }
+      }
+    }
+
+    if (a.outHandle) {
+      a.outHandle = { x: roundCm(a.outHandle.x * ratio), y: roundCm(a.outHandle.y * ratio) };
+    }
+    if (b.inHandle) {
+      b.inHandle = { x: roundCm(b.inHandle.x * ratio), y: roundCm(b.inHandle.y * ratio) };
+    }
+    return true;
+  }
+
   private handleSelectPointerDown(event: PointerEvent, position: ScreenPoint): void {
+    const labelHit = this.hitEdgeLabel(position.x, position.y);
+    if (labelHit) {
+      event.preventDefault();
+      this.openEdgeLengthEditor(labelHit);
+      return;
+    }
+
     const selected = this.getSelectedPanel();
 
     if (selected) {
@@ -2229,6 +2404,10 @@ export class PatternEditor2D {
   private updateCursor(position: ScreenPoint): void {
     if (this.tool !== 'select') {
       this.canvas.style.cursor = 'crosshair';
+      return;
+    }
+    if (this.hitEdgeLabel(position.x, position.y)) {
+      this.canvas.style.cursor = 'text';
       return;
     }
     const selected = this.getSelectedPanel();
