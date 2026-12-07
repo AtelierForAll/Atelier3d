@@ -93,17 +93,18 @@ fn inverse_pose(p_world: vec3<f32>) -> vec3<f32> {
     // 1. Undo root translation + yaw
     var q = rot_y(p_world - params.pose0.xyz, -params.pose0.w);
     // 2. Undo torso twist
-    let w_tw = smoothstep(-0.10, 0.32, q.y);
+    let w_tw = smoothstep(-0.08, 0.32, q.y);
     q = rot_y(q, -params.pose1.w * w_tw);
-    // 3. Undo alternating leg swing (1.0 below y=-0.24, 0.0 above y=-0.14)
-    let w_leg = 1.0 - smoothstep(-0.24, -0.14, q.y);
+    // 3. Undo alternating leg swing (strictly on legs, zero crotch tear, zero hand overlap)
+    let ax = abs(q.x);
+    let w_leg = (1.0 - smoothstep(-0.28, -0.18, q.y)) * smoothstep(0.015, 0.055, ax) * (1.0 - smoothstep(0.20, 0.26, ax));
     if (w_leg > 0.001 && abs(params.pose1.x) > 0.001) {
         let s = select(-1.0, 1.0, q.x >= 0.0);
         let hip = vec3<f32>(s * 0.095, -0.16, 0.0);
         q = hip + rot_x(q - hip, -s * params.pose1.x * w_leg);
     }
     // 4. Undo arm swing & lift
-    let w_arm = smoothstep(0.16, 0.24, abs(q.x)) * smoothstep(-0.20, 0.05, q.y);
+    let w_arm = smoothstep(0.17, 0.23, ax) * smoothstep(-0.28, -0.15, q.y);
     if (w_arm > 0.001 && (abs(params.pose1.y) > 0.001 || abs(params.pose1.z) > 0.001)) {
         let s = select(-1.0, 1.0, q.x >= 0.0);
         let sh = vec3<f32>(s * 0.17, 0.34, 0.0);

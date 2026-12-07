@@ -1,4 +1,4 @@
-// Procedural full-body fashion animations (Idle, Runway Walk, Jump, Rumba Dance)
+// Clean, tasteful procedural fashion animations (Idle, Runway Walk, Jump, Runway Twirl / Dance)
 // Evaluated into two vec4 uniforms shared identically by render.wgsl (forward) and physics.wgsl (inverse).
 
 export type AnimationMode = 'idle' | 'walk' | 'jump' | 'dance';
@@ -8,7 +8,7 @@ export interface PoseUniforms {
   pose0: [number, number, number, number];
   /** (legSwingRad, armSwingRad, armLiftRad, torsoTwistRad) */
   pose1: [number, number, number, number];
-  /** Estimated root linear velocity (vx, vy, vz, yawRate) for moving-body friction */
+  /** Root linear/angular velocity (vx, vy, vz, yawRate) for moving-body friction */
   poseVel: [number, number, number, number];
 }
 
@@ -22,80 +22,74 @@ export function evaluateAnimation(mode: AnimationMode, t: number): PoseUniforms 
   }
 
   if (mode === 'walk') {
-    // Smooth runway walk cycle (~1.05 Hz)
-    const w = Math.PI * 2 * 1.05;
+    // Subtle, natural runway walk (~0.95 Hz)
+    const w = Math.PI * 2 * 0.95;
     const phase = w * t;
     const s = Math.sin(phase);
     const c = Math.cos(phase);
-    const bob = 0.022 * Math.abs(s);
-    const swayX = 0.026 * s;
-    const legSwing = 0.38 * s;    // ~22 deg alternating hip stride
-    const armSwing = 0.28 * s;    // counter-swinging arms
-    const torsoTwist = 0.14 * s;
-    const vx = 0.026 * w * c;
-    const vy = 0.022 * w * c * Math.sign(s || 1);
+    const bob = 0.018 * (0.5 - 0.5 * Math.cos(2 * phase));
+    const swayX = 0.018 * s;
+    const legSwing = 0.22 * s;    // clean ~12.5 deg alternating stride
+    const armSwing = 0.14 * s;    // subtle counter-arm swing
+    const torsoTwist = 0.07 * s;
+    const vx = 0.018 * w * c;
+    const vy = 0.018 * w * Math.sin(2 * phase);
     return {
-      pose0: [swayX, bob, 0, 0.06 * s],
+      pose0: [swayX, bob, 0, 0.03 * s],
       pose1: [legSwing, armSwing, 0.0, torsoTwist],
-      poseVel: [vx, vy, 0, 0.06 * w * c],
+      poseVel: [vx, vy, 0, 0.03 * w * c],
     };
   }
 
   if (mode === 'jump') {
-    // Rhythmic vertical jump with crouch anticipation (~0.75 Hz)
+    // Crisp, clean vertical hop with soft landing (~0.75 Hz)
     const period = 1.35;
-    const u = (t % period) / period; // 0..1
+    const u = (t % period) / period;
     let y = 0;
     let vy = 0;
-    let legSwing = 0;
     let armLift = 0;
-    if (u < 0.22) {
-      // Crouch anticipation
-      const p = u / 0.22;
-      y = -0.08 * Math.sin(p * Math.PI);
-      vy = (-0.08 * Math.PI / (0.22 * period)) * Math.cos(p * Math.PI);
-      armLift = -0.15 * Math.sin(p * Math.PI);
-    } else if (u < 0.78) {
-      // Airborne parabolic arc
-      const p = (u - 0.22) / 0.56;
-      const arc = 4 * p * (1 - p); // 0 -> 1 -> 0
-      const peak = 0.28;
-      y = peak * arc;
-      vy = (peak * 4 * (1 - 2 * p)) / (0.56 * period);
-      armLift = 0.55 * arc;
-      legSwing = 0.14 * Math.sin(p * Math.PI);
-    } else {
-      // Soft landing absorb
-      const p = (u - 0.78) / 0.22;
+    if (u < 0.20) {
+      const p = u / 0.20;
       y = -0.05 * Math.sin(p * Math.PI);
-      vy = (-0.05 * Math.PI / (0.22 * period)) * Math.cos(p * Math.PI);
+      vy = (-0.05 * Math.PI / (0.20 * period)) * Math.cos(p * Math.PI);
+      armLift = -0.06 * Math.sin(p * Math.PI);
+    } else if (u < 0.78) {
+      const p = (u - 0.20) / 0.58;
+      const arc = 4 * p * (1 - p);
+      const peak = 0.24;
+      y = peak * arc;
+      vy = (peak * 4 * (1 - 2 * p)) / (0.58 * period);
+      armLift = 0.18 * arc;
+    } else {
+      const p = (u - 0.78) / 0.22;
+      y = -0.04 * Math.sin(p * Math.PI);
+      vy = (-0.04 * Math.PI / (0.22 * period)) * Math.cos(p * Math.PI);
     }
     return {
       pose0: [0, y, 0, 0],
-      pose1: [legSwing, 0, armLift, 0],
+      pose1: [0, 0, armLift, 0],
       poseVel: [0, vy, 0, 0],
     };
   }
 
-  // 'dance': Rumba / Ballet sway + twirl (flares A-line skirt beautifully!)
-  const w = Math.PI * 2 * 0.65;
+  // 'dance': Graceful runway twirl + gentle hip sway (flares skirt cleanly without distorting limbs)
+  const w = Math.PI * 2 * 0.55;
   const phase = w * t;
-  const swayX = 0.065 * Math.sin(phase);
-  const swayZ = 0.035 * Math.sin(2 * phase);
-  const bounceY = 0.03 * Math.abs(Math.sin(phase));
-  const yawRate = 1.35; // smooth continuous spin (~1 rev / 4.6s)
-  const yaw = yawRate * t + 0.25 * Math.sin(phase);
-  const legSwing = 0.24 * Math.sin(phase);
-  const armSwing = 0.30 * Math.cos(phase);
-  const armLift = 0.35 + 0.18 * Math.sin(phase * 0.5);
-  const torsoTwist = 0.28 * Math.sin(phase);
+  const swayX = 0.038 * Math.sin(phase);
+  const swayZ = 0.022 * Math.sin(2 * phase);
+  const bounceY = 0.016 * (0.5 - 0.5 * Math.cos(2 * phase));
+  const yawRate = 1.45; // smooth runway spin
+  const yaw = yawRate * t;
+  const legSwing = 0.10 * Math.sin(phase);
+  const armLift = 0.14 + 0.06 * Math.sin(phase);
+  const torsoTwist = 0.09 * Math.sin(phase);
 
-  const vx = 0.065 * w * Math.cos(phase);
-  const vz = 0.035 * 2 * w * Math.cos(2 * phase);
-  const vy = 0.03 * w * Math.cos(phase) * Math.sign(Math.sin(phase) || 1);
+  const vx = 0.038 * w * Math.cos(phase);
+  const vz = 0.022 * 2 * w * Math.cos(2 * phase);
+  const vy = 0.016 * w * Math.sin(2 * phase);
   return {
     pose0: [swayX, bounceY, swayZ, yaw],
-    pose1: [legSwing, armSwing, armLift, torsoTwist],
-    poseVel: [vx, vy, vz, yawRate + 0.25 * w * Math.cos(phase)],
+    pose1: [legSwing, 0, armLift, torsoTwist],
+    poseVel: [vx, vy, vz, yawRate],
   };
 }

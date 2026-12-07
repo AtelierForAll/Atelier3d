@@ -123,8 +123,9 @@ fn static_vs(in: StaticVSIn) -> StaticVSOut {
     var p = in.pos - normalize(in.norm) * 0.003;
     var n = normalize(in.norm);
 
-    // Forward pose matching physics.wgsl inverse_pose()
-    let w_arm = smoothstep(0.16, 0.24, abs(p.x)) * smoothstep(-0.20, 0.05, p.y);
+    // Forward pose matching physics.wgsl inverse_pose() — clean disjoint masks for arms & legs
+    let ax = abs(p.x);
+    let w_arm = smoothstep(0.17, 0.23, ax) * smoothstep(-0.28, -0.15, p.y);
     if (w_arm > 0.001) {
         let s = select(-1.0, 1.0, p.x >= 0.0);
         let sh = vec3<f32>(s * 0.17, 0.34, 0.0);
@@ -135,7 +136,7 @@ fn static_vs(in: StaticVSIn) -> StaticVSOut {
         n = rot_z(rot_x(n, -s * cam.pose1.y * w_arm), s * cam.pose1.z * w_arm);
     }
 
-    let w_leg = 1.0 - smoothstep(-0.24, -0.14, p.y);
+    let w_leg = (1.0 - smoothstep(-0.28, -0.18, p.y)) * smoothstep(0.015, 0.055, ax) * (1.0 - smoothstep(0.20, 0.26, ax));
     if (w_leg > 0.001) {
         let s = select(-1.0, 1.0, p.x >= 0.0);
         let hip = vec3<f32>(s * 0.095, -0.16, 0.0);
@@ -143,7 +144,7 @@ fn static_vs(in: StaticVSIn) -> StaticVSOut {
         n = rot_x(n, s * cam.pose1.x * w_leg);
     }
 
-    let w_tw = smoothstep(-0.10, 0.32, p.y);
+    let w_tw = smoothstep(-0.08, 0.32, p.y);
     p = rot_y(p, cam.pose1.w * w_tw);
     n = rot_y(n, cam.pose1.w * w_tw);
 
