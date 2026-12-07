@@ -24,6 +24,29 @@ import { loadAutosave, parseProjectJson, saveAutosave, serializeProject } from '
 interface GarmentTab {
   id: string;
   project: GarmentProject;
+  undoStack: string[];
+  redoStack: string[];
+}
+
+const MAX_UNDO_HISTORY = 60;
+
+function snapshotPatternState(project: GarmentProject): string {
+  return JSON.stringify({
+    panels: project.panels,
+    seams: project.seams,
+    selectedPanelId: project.selectedPanelId,
+  });
+}
+
+function applyPatternSnapshot(project: GarmentProject, snap: string): void {
+  const parsed = JSON.parse(snap) as {
+    panels: PatternPanel[];
+    seams: GarmentProject['seams'];
+    selectedPanelId: string | null;
+  };
+  project.panels = parsed.panels;
+  project.seams = parsed.seams;
+  project.selectedPanelId = parsed.selectedPanelId;
 }
 
 async function fetchText(url: string): Promise<string> {
@@ -130,13 +153,25 @@ async function main(): Promise<void> {
     initialProject = createPresetProject('dress');
   }
 
-  const tabs: GarmentTab[] = [{ id: makeTabId(), project: initialProject }];
+  const tabs: GarmentTab[] = [
+    { id: makeTabId(), project: initialProject, undoStack: [], redoStack: [] },
+  ];
   let activeTabId = tabs[0]!.id;
 
-  const getProject = (): GarmentProject => {
-    const found = tabs.find((t) => t.id === activeTabId) ?? tabs[0]!;
-    return found.project;
+  const getActiveTab = (): GarmentTab => {
+    return tabs.find((t) => t.id === activeTabId) ?? tabs[0]!;
   };
+
+  const getProject = (): GarmentProject => getActiveTab().project;
+
+  function pushUndoState(): void {
+    const tab = getActiveTab();
+    const snap = snapshotPatternState(tab.project);
+    if (tab.undoStack[tab.undoStack.length - 1] === snap) return;
+    tab.undoStack.push(snap);
+    if (tab.undoStack.length > MAX_UNDO_HISTORY) tab.undoStack.shift();
+    tab.redoStack.length = 0;
+  }
 
   let avatarGender: AvatarGender = initialProject.avatarGender ?? 'female';
   let measurements: AvatarMeasurements = initialProject.measurements ?? getDefaultMeasurements(avatarGender);
@@ -329,10 +364,35 @@ async function main(): Promise<void> {
 
   function openNewTab(project: GarmentProject): void {
     normalizePanelFabrics(project.panels, project.fabrics);
-    const tab: GarmentTab = { id: makeTabId(), project };
+    const tab: GarmentTab = { id: makeTabId(), project, undoStack: [], redoStack: [] };
     tabs.push(tab);
     switchTab(tab.id);
     scheduleAutosave();
+  }
+
+  function undo(): void {
+    if (editor2d.undoDraftPoint()) return;
+    const tab = getActiveTab();
+    const prev = tab.undoStack.pop();
+    if (!prev) return;
+    tab.redoStack.push(snapshotPatternState(tab.project));
+    applyPatternSnapshot(tab.project, prev);
+    normalizePanelFabrics(tab.project.panels, tab.project.fabrics);
+    syncUI();
+    scheduleAutosave();
+    scheduleRemesh(80);
+  }
+
+  function redo(): void {
+    const tab = getActiveTab();
+    const next = tab.redoStack.pop();
+    if (!next) return;
+    tab.undoStack.push(snapshotPatternState(tab.project));
+    applyPatternSnapshot(tab.project, next);
+    normalizePanelFabrics(tab.project.panels, tab.project.fabrics);
+    syncUI();
+    scheduleAutosave();
+    scheduleRemesh(80);
   }
 
   function closeTab(tabId: string): void {
@@ -355,6 +415,7 @@ async function main(): Promise<void> {
       syncUI();
     },
     onChange(panels, seams, needsRemesh) {
+      pushUndoState();
       const project = getProject();
       project.panels = panels;
       project.seams = seams;
@@ -386,6 +447,7 @@ async function main(): Promise<void> {
   // Fabric Inspector
   const fabricPanel = new FabricPanel(fabricHost, {
     onAssignFabric(fabricId) {
+      pushUndoState();
       const project = getProject();
       const sel = project.panels.find((p) => p.id === project.selectedPanelId);
       if (sel) {
@@ -497,6 +559,14 @@ async function main(): Promise<void> {
   });
 
   // Pattern Menu actions
+  document.getElementById('mi-undo')!.addEventListener('click', () => {
+    closeMenus();
+    undo();
+  });
+  document.getElementById('mi-redo')!.addEventListener('click', () => {
+    closeMenus();
+    redo();
+  });
   document.getElementById('mi-mirror')!.addEventListener('click', () => {
     closeMenus();
     editor2d.mirrorSelectedPanel();
@@ -532,6 +602,22 @@ async function main(): Promise<void> {
   const simToggleBtn = document.getElementById('btn-sim-toggle')!;
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+        return;
+      }
+      if ((k === 'z' && e.shiftKey) || k === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      return;
+    }
+    if (e.altKey) return;
     if (e.key === 'v' || e.key === 'V') setTool('select');
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 's' || e.key === 'S') setTool('seam');

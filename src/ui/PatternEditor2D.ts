@@ -555,6 +555,13 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  public undoDraftPoint(): boolean {
+    if (this.draftPoints.length === 0) return false;
+    this.draftPoints.pop();
+    this.requestRender();
+    return true;
+  }
+
   public deleteSelectedPanel(): void {
     const selectedId = this.selectedPanelId;
     if (!selectedId) return;
@@ -572,8 +579,8 @@ export class PatternEditor2D {
     this.draftPoints = [];
     if (this.panels.length === 0) this.hasData = false;
 
-    this.callbacks.onSelectPanel(null);
     this.emitChange(true);
+    this.callbacks.onSelectPanel(null);
     this.requestRender();
   }
 
@@ -1868,17 +1875,33 @@ export class PatternEditor2D {
 
     if (polygonArea(worldPoints) < 0) worldPoints.reverse();
 
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pt of worldPoints) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    const cx = roundCm((minX + maxX) * 0.5);
+    const cy = roundCm((minY + maxY) * 0.5);
+
     const panel: PatternPanel = {
       id: makeId('panel'),
       name: `Panel ${this.nextPanelNumber}`,
-      points: worldPoints.map((point) => ({ x: point.x, y: point.y })),
+      points: worldPoints.map((point) => ({
+        x: roundCm(point.x - cx),
+        y: roundCm(point.y - cy),
+      })),
       fabricId: this.fabrics[0]?.id ?? '',
-      canvasOffset: { x: 0, y: 0 },
+      canvasOffset: { x: cx, y: cy },
       placement: {
         zone: 'front',
-        position: { x: 0, y: 1.0, z: 0 },
+        position: { x: 0, y: 1.15, z: 0.22 },
         rotationY: 0,
-        curvature: 0,
+        curvature: 0.22,
       },
     };
 
@@ -1890,8 +1913,8 @@ export class PatternEditor2D {
     this.pendingSeam = null;
     this.hoverEdge = null;
 
-    this.callbacks.onSelectPanel(panel.id);
     this.emitChange(true);
+    this.callbacks.onSelectPanel(panel.id);
     this.requestRender();
   }
 
@@ -1971,7 +1994,7 @@ export class PatternEditor2D {
     }
 
     this.pendingSeam = null;
-    this.emitChange(false);
+    this.emitChange(true);
     this.requestRender();
   }
 
@@ -2165,11 +2188,14 @@ export class PatternEditor2D {
     const inserted = this.insertPointOnEdge(panel, hit.edgeIndex, hit.t);
     if (!inserted) return;
 
-    if (panel.id !== this.selectedPanelId) {
+    const needsSelect = panel.id !== this.selectedPanelId;
+    if (needsSelect) {
       this.selectedPanelId = panel.id;
-      this.callbacks.onSelectPanel(panel.id);
     }
     this.emitChange(true);
+    if (needsSelect) {
+      this.callbacks.onSelectPanel(panel.id);
+    }
     this.requestRender();
   };
 
