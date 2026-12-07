@@ -35,7 +35,17 @@
 
         <div class="dropdown">
           <button class="menu-trigger" data-menu="pattern">Pattern ▾</button>
-          <div class="dropdown-menu" id="menu-pattern">
+          <div class="dropdown-menu menu-wide" id="menu-pattern">
+            <div class="menu-field">
+              <label for="placement-select">3D Side</label>
+              <select id="placement-select">
+                <option value="front">Front</option>
+                <option value="back">Back</option>
+                <option value="left">Left Side</option>
+                <option value="right">Right Side</option>
+              </select>
+            </div>
+            <div class="menu-sep"></div>
             <button class="menu-item" id="mi-undo">Undo (⌘Z)</button>
             <button class="menu-item" id="mi-redo">Redo (⇧⌘Z)</button>
             <div class="menu-sep"></div>

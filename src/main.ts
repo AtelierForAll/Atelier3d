@@ -1,6 +1,6 @@
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
-import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel } from './types';
+import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { buildGarmentMesh } from './pattern/triangulate';
@@ -311,6 +311,7 @@ async function main(): Promise<void> {
   }
 
   const avatarSelect = document.getElementById('avatar-select') as HTMLSelectElement;
+  const placementSelect = document.getElementById('placement-select') as HTMLSelectElement;
 
   function renderTabs(): void {
     tabsListEl.innerHTML = '';
@@ -346,6 +347,11 @@ async function main(): Promise<void> {
     editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId);
     avatarPanel.render(avatarGender, measurements);
     fabricPanel.render(project.fabrics, getActiveFabricId(), sel?.name ?? null);
+    placementSelect.disabled = !sel;
+    if (sel) {
+      const z = sel.placement.zone;
+      placementSelect.value = z === 'back' || z === 'left' || z === 'right' ? z : 'front';
+    }
     renderTabs();
   }
 
@@ -558,6 +564,27 @@ async function main(): Promise<void> {
   });
 
   // Pattern Menu actions
+  placementSelect.addEventListener('change', () => {
+    const project = getProject();
+    const sel = project.panels.find((p) => p.id === project.selectedPanelId);
+    if (!sel) return;
+    pushUndoState();
+    const zone = placementSelect.value as PlacementZone;
+    const y = sel.placement.position.y;
+    if (zone === 'back') {
+      sel.placement = { zone: 'back', position: { x: 0, y, z: -0.22 }, rotationY: Math.PI, curvature: 0.18 };
+    } else if (zone === 'left') {
+      sel.placement = { zone: 'left', position: { x: 0.26, y, z: 0 }, rotationY: Math.PI / 2, curvature: 0.14 };
+    } else if (zone === 'right') {
+      sel.placement = { zone: 'right', position: { x: -0.26, y, z: 0 }, rotationY: -Math.PI / 2, curvature: 0.14 };
+    } else {
+      sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
+    }
+    syncUI();
+    scheduleAutosave();
+    rebuildSimulation();
+  });
+
   document.getElementById('mi-undo')!.addEventListener('click', () => {
     closeMenus();
     undo();
