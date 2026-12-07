@@ -10,13 +10,7 @@ import { AvatarPanel } from './ui/AvatarPanel';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
-import {
-  computeSkinMatrices,
-  evaluateSkeletalClip,
-  type BonePose,
-  type SkeletalAnimationMode,
-} from './sim/skeleton';
-import { parseBvh, sampleBvhToBonePose, type BvhClip } from './sim/bvhLoader';
+import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject } from './project/storage';
@@ -184,11 +178,6 @@ async function main(): Promise<void> {
   let solver: NedoSolver | null = null;
   let simPaused = false;
   let simStepsSinceReset = 0;
-  let motionMode: SkeletalAnimationMode | 'bvh' = 'idle';
-  let customBvh: BvhClip | null = null;
-  let animTime = 0;
-  let prevRootPos: [number, number, number] = [0, 0, 0];
-  let prevRootYaw = 0;
 
   let qualityMode: 'fast' | 'studio' | 'high' = 'studio';
   const qualityConfig = {
@@ -287,9 +276,6 @@ async function main(): Promise<void> {
       });
       viewport.bindSolver(solver);
       simStepsSinceReset = 0;
-      animTime = 0;
-      prevRootPos = [0, 0, 0];
-      prevRootYaw = 0;
       gpuErrEl.hidden = true;
     } catch (err) {
       console.error('Mesh/Solver build failed:', err);
@@ -651,46 +637,6 @@ async function main(): Promise<void> {
     }
   });
 
-  const motionSelect = document.getElementById('motion-select') as HTMLSelectElement;
-  motionSelect.addEventListener('change', () => {
-    motionMode = motionSelect.value as SkeletalAnimationMode | 'bvh';
-    animTime = 0;
-    prevRootPos = [0, 0, 0];
-    prevRootYaw = 0;
-    if (motionMode === 'idle' && viewport && avatars) {
-      const restSkin = computeSkinMatrices(avatars[avatarGender].rig, evaluateSkeletalClip('idle', 0));
-      viewport.updateBoneMatrices(restSkin.skinMatrices);
-      solver?.updateLimbCapsules(restSkin.limbCapsules);
-    }
-  });
-
-  const bvhInput = document.getElementById('bvh-file-input') as HTMLInputElement;
-  document.getElementById('mi-import-bvh')!.addEventListener('click', () => {
-    closeMenus();
-    bvhInput.click();
-  });
-  bvhInput.addEventListener('change', async () => {
-    const file = bvhInput.files?.[0];
-    if (!file) return;
-    try {
-      customBvh = parseBvh(await file.text(), file.name.replace(/\.bvh$/i, ''));
-      let bvhOpt = motionSelect.querySelector<HTMLOptionElement>('option[value="bvh"]');
-      if (!bvhOpt) {
-        bvhOpt = document.createElement('option');
-        bvhOpt.value = 'bvh';
-        motionSelect.appendChild(bvhOpt);
-      }
-      bvhOpt.textContent = `BVH: ${customBvh.name}`;
-      motionSelect.value = 'bvh';
-      motionMode = 'bvh';
-      animTime = 0;
-      gpuErrEl.hidden = true;
-    } catch (err) {
-      showError(`BVH import error: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    bvhInput.value = '';
-  });
-
   const qualitySelect = document.getElementById('quality-select') as HTMLSelectElement;
   qualitySelect.addEventListener('change', () => {
     qualityMode = qualitySelect.value as 'fast' | 'studio' | 'high';
@@ -739,37 +685,8 @@ async function main(): Promise<void> {
 
     if (device && viewport && avatars) {
       const av = avatars[avatarGender];
-      const dtSec = Math.min(dtMs / 1000, 0.033);
-      const isAnimated = motionMode !== 'idle' && (solver ? simStepsSinceReset >= 35 : true);
-      if (!simPaused && isAnimated) {
-        animTime += dtSec;
-      }
-
-      let pose: BonePose;
-      if (!isAnimated) {
-        pose = evaluateSkeletalClip('idle', 0);
-      } else if (motionMode === 'bvh' && customBvh) {
-        pose = sampleBvhToBonePose(customBvh, animTime);
-      } else {
-        pose = evaluateSkeletalClip(motionMode === 'bvh' ? 'idle' : motionMode, animTime);
-      }
-
-      const skin = computeSkinMatrices(av.rig, pose);
+      const skin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
       viewport.updateBoneMatrices(skin.skinMatrices);
-
-      const invDt = dtSec > 1e-4 ? 1 / dtSec : 60;
-      const curRoot = pose.rootTranslation;
-      const curYaw = pose.rotations['pelvis']?.[1] ?? 0;
-      const poseVel: [number, number, number, number] = isAnimated
-        ? [
-            (curRoot[0] - prevRootPos[0]) * invDt,
-            (curRoot[1] - prevRootPos[1]) * invDt,
-            (curRoot[2] - prevRootPos[2]) * invDt,
-            (curYaw - prevRootYaw) * invDt,
-          ]
-        : [0, 0, 0, 0];
-      prevRootPos = [...curRoot];
-      prevRootYaw = curYaw;
 
       const enc = device.createCommandEncoder({ label: 'atelier_frame' });
       if (solver && !simPaused) {
@@ -793,7 +710,7 @@ async function main(): Promise<void> {
           bodyScales: sc,
           grabTarget: g.active ? [g.target[0], g.target[1], g.target[2], g.strength] : [0, 0, 0, 0],
           grabVertexIndex: g.active ? g.vertexIndex : -1,
-          poseVel,
+          poseVel: [0, 0, 0, 0],
           invPelvis: skin.invPelvisMat,
         });
         solver.encodeSubstep(enc, qualityConfig[qualityMode].iters);
