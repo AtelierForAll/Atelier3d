@@ -11,9 +11,9 @@ Live app (GitHub Pages): **https://atelierforall.github.io/Atelier3d/** *(requir
 
 ## Ethos (Read this)
 
-Let this be the first software revolution of many in monopolized industries; 90% of this application was built in ~3 hours with <$10 worth of tokens (Neon 4 orchestrating Deepseek v4.1f workers and testers).
+Let this be the first software revolution of many in monopolized industries; 90% of this application was built in ~3 hours with ~$5 worth of tokens (Neon 4 orchestrating Deepseek v4.1f workers and testers).
 
-For 1 year of CLO3d you could build ~64 of these, for Browzwear 107. 
+For 1 year of CLO3d you could build ~128 of these, for Browzwear 214. 
 
 Software should be [free](https://www.gnu.org/philosophy/free-sw.en.html), open source, and easy to use.
 - no predatory ads
