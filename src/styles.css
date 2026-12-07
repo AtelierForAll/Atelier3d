@@ -316,6 +316,60 @@ html, body, #app {
   color: #6b7488;
 }
 
+.pane-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sim-params-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(15, 17, 23, 0.75);
+  border: 1px solid var(--border);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.sim-params-inline label {
+  font-size: 10px;
+  color: #8a93a8;
+  user-select: none;
+}
+
+.sim-params-inline label[for="inp-nedo-iters"] {
+  margin-left: 5px;
+}
+
+.sim-params-inline input[type="number"] {
+  width: 44px;
+  height: 19px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(24, 28, 38, 0.9);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  text-align: right;
+  outline: none;
+}
+
+.sim-params-inline input[type="number"]:focus {
+  border-color: var(--accent);
+}
+
+.sim-params-inline .unit {
+  font-size: 10px;
+  color: #6b7488;
+}
+
 .pane-stats {
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-weight: 400;

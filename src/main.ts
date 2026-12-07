@@ -186,12 +186,13 @@ async function main(): Promise<void> {
   let simPaused = false;
   let simStepsSinceReset = 0;
 
-  let qualityMode: 'fast' | 'studio' | 'high' = 'studio';
   const qualityConfig = {
     fast: { edgeCm: 3.0, iters: 16 },
     studio: { edgeCm: 2.2, iters: 24 },
     high: { edgeCm: 1.8, iters: 28 },
   } as const;
+  let meshEdgeCm = 2.2;
+  let nedoIters = 24;
 
   const base = import.meta.env.BASE_URL;
 
@@ -271,8 +272,7 @@ async function main(): Promise<void> {
       return;
     }
     try {
-      const { edgeCm } = qualityConfig[qualityMode];
-      const mesh = buildGarmentMesh(project.panels, project.seams, project.fabrics, edgeCm);
+      const mesh = buildGarmentMesh(project.panels, project.seams, project.fabrics, meshEdgeCm);
       const av = avatars[avatarGender];
       solver?.destroy();
       solver = new NedoSolver(device, shaders, weightsF32, mesh, av.sdf);
@@ -785,10 +785,36 @@ async function main(): Promise<void> {
     }
   });
 
+  const meshCmInput = document.getElementById('inp-mesh-cm') as HTMLInputElement;
+  const nedoItersInput = document.getElementById('inp-nedo-iters') as HTMLInputElement;
+
+  const applyMeshCm = () => {
+    const val = Number.parseFloat(meshCmInput.value);
+    if (!Number.isFinite(val)) return;
+    meshEdgeCm = Math.max(1.0, Math.min(5.0, Math.round(val * 10) / 10));
+    meshCmInput.value = meshEdgeCm.toFixed(1);
+    scheduleRemesh(180);
+  };
+  const applyNedoIters = () => {
+    const val = Number.parseInt(nedoItersInput.value, 10);
+    if (!Number.isFinite(val)) return;
+    nedoIters = Math.max(2, Math.min(64, val));
+    nedoItersInput.value = String(nedoIters);
+  };
+  meshCmInput.addEventListener('change', applyMeshCm);
+  nedoItersInput.addEventListener('input', applyNedoIters);
+  nedoItersInput.addEventListener('change', applyNedoIters);
+
   const qualitySelect = document.getElementById('quality-select') as HTMLSelectElement;
   qualitySelect.addEventListener('change', () => {
     closeMenus();
-    qualityMode = qualitySelect.value as 'fast' | 'studio' | 'high';
+    const preset = qualityConfig[qualitySelect.value as 'fast' | 'studio' | 'high'];
+    if (preset) {
+      meshEdgeCm = preset.edgeCm;
+      nedoIters = preset.iters;
+      meshCmInput.value = meshEdgeCm.toFixed(1);
+      nedoItersInput.value = String(nedoIters);
+    }
     rebuildSimulation();
   });
 
@@ -862,7 +888,7 @@ async function main(): Promise<void> {
           poseVel: [0, 0, 0, 0],
           invPelvis: skin.invPelvisMat,
         });
-        solver.encodeSubstep(enc, qualityConfig[qualityMode].iters);
+        solver.encodeSubstep(enc, nedoIters);
         simStepsSinceReset++;
       }
 

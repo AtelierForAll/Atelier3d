@@ -123,7 +123,16 @@
       <section class="pane pane-3d">
         <div class="pane-header">
           <span>3D Avatar &amp; Simulation</span>
-          <span class="pane-stats" id="stats-3d">Initializing WebGPU…</span>
+          <div class="pane-header-right">
+            <div class="sim-params-inline" title="NeDO solver mesh resolution (cm) and inference iterations per step">
+              <label for="inp-mesh-cm">Mesh</label>
+              <input id="inp-mesh-cm" type="number" min="1.0" max="5.0" step="0.2" value="2.2" />
+              <span class="unit">cm</span>
+              <label for="inp-nedo-iters">Iters</label>
+              <input id="inp-nedo-iters" type="number" min="2" max="64" step="2" value="24" />
+            </div>
+            <span class="pane-stats" id="stats-3d">Initializing WebGPU…</span>
+          </div>
         </div>
         <div class="pane-body">
           <canvas id="viewport-3d"></canvas>
