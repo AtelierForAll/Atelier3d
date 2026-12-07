@@ -555,6 +555,10 @@ async function main(): Promise<void> {
   motionSelect.addEventListener('change', () => {
     motionMode = motionSelect.value as AnimationMode;
     animTime = 0;
+    if (motionMode === 'idle' && viewport) {
+      viewport.pose0 = [0, 0, 0, 0];
+      viewport.pose1 = [0, 0, 0, 0];
+    }
   });
 
   const qualitySelect = document.getElementById('quality-select') as HTMLSelectElement;

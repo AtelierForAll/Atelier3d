@@ -95,8 +95,8 @@ fn inverse_pose(p_world: vec3<f32>) -> vec3<f32> {
     // 2. Undo torso twist
     let w_tw = smoothstep(-0.10, 0.32, q.y);
     q = rot_y(q, -params.pose1.w * w_tw);
-    // 3. Undo alternating leg swing
-    let w_leg = smoothstep(-0.14, -0.24, q.y);
+    // 3. Undo alternating leg swing (1.0 below y=-0.24, 0.0 above y=-0.14)
+    let w_leg = 1.0 - smoothstep(-0.24, -0.14, q.y);
     if (w_leg > 0.001 && abs(params.pose1.x) > 0.001) {
         let s = select(-1.0, 1.0, q.x >= 0.0);
         let hip = vec3<f32>(s * 0.095, -0.16, 0.0);

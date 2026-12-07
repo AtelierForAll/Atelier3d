@@ -135,7 +135,7 @@ fn static_vs(in: StaticVSIn) -> StaticVSOut {
         n = rot_z(rot_x(n, -s * cam.pose1.y * w_arm), s * cam.pose1.z * w_arm);
     }
 
-    let w_leg = smoothstep(-0.14, -0.24, p.y);
+    let w_leg = 1.0 - smoothstep(-0.24, -0.14, p.y);
     if (w_leg > 0.001) {
         let s = select(-1.0, 1.0, p.x >= 0.0);
         let hip = vec3<f32>(s * 0.095, -0.16, 0.0);
