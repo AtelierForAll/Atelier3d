@@ -78,6 +78,7 @@ export class NedoSolver {
   private bgPrepare!: GPUBindGroup;
   private bgVertGrad!: GPUBindGroup;
   private bgVertGrad1!: GPUBindGroup;
+  private bgFinish1!: GPUBindGroup;
   private sdfTex: GPUTexture | null = null;
   private sdfSampler: GPUSampler;
   private sdfMin: [number, number, number] = [-0.5, -1.0, -0.3];
@@ -225,6 +226,13 @@ export class NedoSolver {
     );
     this.bgVertGrad1 = this.device.createBindGroup({
       layout: this.pVertGrad.getBindGroupLayout(1),
+      entries: [
+        { binding: 5, resource: this.sdfTex.createView() },
+        { binding: 6, resource: this.sdfSampler },
+      ],
+    });
+    this.bgFinish1 = this.device.createBindGroup({
+      layout: this.pFinish.getBindGroupLayout(1),
       entries: [
         { binding: 5, resource: this.sdfTex.createView() },
         { binding: 6, resource: this.sdfSampler },
@@ -630,6 +638,7 @@ export class NedoSolver {
 
     pass.setPipeline(this.pFinish);
     pass.setBindGroup(0, this.bgFinish);
+    pass.setBindGroup(1, this.bgFinish1);
     pass.dispatchWorkgroups(wgVerts);
     pass.end();
   }

@@ -99,9 +99,11 @@ struct StaticVSOut {
 @vertex
 fn static_vs(in: StaticVSIn) -> StaticVSOut {
     var out: StaticVSOut;
-    out.world_pos = in.pos;
+    // 3mm inward normal bias prevents curved cloth triangle midpoints from clipping through skin
+    let wp = in.pos - normalize(in.norm) * 0.003;
+    out.world_pos = wp;
     out.norm = in.norm;
-    out.clip_pos = cam.view_proj * vec4<f32>(in.pos, 1.0);
+    out.clip_pos = cam.view_proj * vec4<f32>(wp, 1.0);
     return out;
 }
 

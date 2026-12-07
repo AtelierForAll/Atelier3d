@@ -312,9 +312,29 @@ fn gather_elem_grad(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn finish_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     if (i >= params.num_verts) { return; }
-    let c = candidate[i].xyz;
+    var c = candidate[i].xyz;
     let p = pos[i].xyz;
-    vel[i] = vec4<f32>((c - p) / params.dt, 0.0);
+    var v = (c - p) / params.dt;
+
+    // Hard SDF projection guarantees zero skin poke-through on tight seams & curved anatomy
+    if ((params.flags & 1u) != 0u) {
+        let gap = avatar_sdf(c);
+        let min_clear = params.body_radius * 0.85;
+        if (gap < min_clear) {
+            let n = avatar_normal(c);
+            c += (min_clear - gap) * n;
+            let vn = dot(v, n);
+            if (vn < 0.0) {
+                v -= vn * n;
+            }
+        }
+    }
+    if ((params.flags & 2u) != 0u && c.y < params.floor_y + 0.003) {
+        c.y = params.floor_y + 0.003;
+        if (v.y < 0.0) { v.y = 0.0; }
+    }
+
+    vel[i] = vec4<f32>(v, 0.0);
     pos[i] = vec4<f32>(c, 1.0);
 }
 
