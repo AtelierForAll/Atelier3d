@@ -1,3 +1,5 @@
+![Atelier 3D — Open-Source 3D Garment Studio](docs/atelier3d-header.png)
+
 # Atelier 3D
 
 A lightweight, free, open-source **3D garment design & cloth simulation studio** running 100% in the browser on **WebGPU** — powered by a minimal WebGPU port of the [Neural Deformable Optimizer (NeDO)](https://github.com/zhojyu/nedo).
