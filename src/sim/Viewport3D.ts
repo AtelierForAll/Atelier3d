@@ -135,7 +135,7 @@ export class Viewport3D {
     });
 
     this.camBuf = device.createBuffer({
-      size: 96,
+      size: 128, // mat4 (64) + 4 * vec4 (64)
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
@@ -345,6 +345,9 @@ export class Viewport3D {
     }
   }
 
+  pose0: [number, number, number, number] = [0, 0, 0, 0];
+  pose1: [number, number, number, number] = [0, 0, 0, 0];
+
   render(encoder: GPUCommandEncoder, solver: NedoSolver | null, dtSec: number): void {
     this._ensureSize();
     if (this.turntable) {
@@ -356,10 +359,12 @@ export class Viewport3D {
     const view = mat4LookAt(eye, [0, this.targetY, 0], [0, 1, 0]);
     const vp = mat4Mul(proj, view);
 
-    const camData = new Float32Array(24);
+    const camData = new Float32Array(32);
     camData.set(vp, 0);
     camData.set([eye[0], eye[1], eye[2], 1.0], 16);
     camData.set([0.78, 0.72, 0.64, this.heatmapMode ? 1.0 : 0.0], 20);
+    camData.set(this.pose0, 24);
+    camData.set(this.pose1, 28);
     this.device.queue.writeBuffer(this.camBuf, 0, camData);
 
     const rpass = encoder.beginRenderPass({

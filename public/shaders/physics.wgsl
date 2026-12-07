@@ -32,6 +32,12 @@ struct SimParams {
     sdf_min: vec4<f32>,
     // vec4 8: 3D SDF AABB max (xyz, 0)
     sdf_max: vec4<f32>,
+    // vec4 9: animation pose0 (rootX, rootY, rootZ, rootYaw)
+    pose0: vec4<f32>,
+    // vec4 10: animation pose1 (legSwing, armSwing, armLift, torsoTwist)
+    pose1: vec4<f32>,
+    // vec4 11: animation root velocity (vx, vy, vz, yawRate) for moving-body friction
+    pose_vel: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: SimParams;
@@ -65,8 +71,53 @@ fn regional_scale(y_unscaled: f32) -> f32 {
     return (w_hip * params.body_scales.z + w_waist * params.body_scales.y + w_bust * params.body_scales.x + 0.15) / sum;
 }
 
-// Hardware trilinear 3D SDF lookup on baked CC0 MakeHuman anatomy with live parametric measurement warp
-fn avatar_sdf(p: vec3<f32>) -> f32 {
+fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3<f32>(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+}
+
+fn rot_y(v: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+}
+
+fn rot_z(v: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3<f32>(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+}
+
+fn inverse_pose(p_world: vec3<f32>) -> vec3<f32> {
+    // 1. Undo root translation + yaw
+    var q = rot_y(p_world - params.pose0.xyz, -params.pose0.w);
+    // 2. Undo torso twist
+    let w_tw = smoothstep(-0.10, 0.32, q.y);
+    q = rot_y(q, -params.pose1.w * w_tw);
+    // 3. Undo alternating leg swing
+    let w_leg = smoothstep(-0.14, -0.24, q.y);
+    if (w_leg > 0.001 && abs(params.pose1.x) > 0.001) {
+        let s = select(-1.0, 1.0, q.x >= 0.0);
+        let hip = vec3<f32>(s * 0.095, -0.16, 0.0);
+        q = hip + rot_x(q - hip, -s * params.pose1.x * w_leg);
+    }
+    // 4. Undo arm swing & lift
+    let w_arm = smoothstep(0.16, 0.24, abs(q.x)) * smoothstep(-0.20, 0.05, q.y);
+    if (w_arm > 0.001 && (abs(params.pose1.y) > 0.001 || abs(params.pose1.z) > 0.001)) {
+        let s = select(-1.0, 1.0, q.x >= 0.0);
+        let sh = vec3<f32>(s * 0.17, 0.34, 0.0);
+        var rel = q - sh;
+        rel = rot_z(rel, -s * params.pose1.z * w_arm);
+        rel = rot_x(rel, s * params.pose1.y * w_arm);
+        q = sh + rel;
+    }
+    return q;
+}
+
+// Hardware trilinear 3D SDF lookup on baked CC0 MakeHuman anatomy with live animation + measurement warp
+fn avatar_sdf(p_world: vec3<f32>) -> f32 {
+    let p = inverse_pose(p_world);
     let h_scale = params.body_scales.w;
     let y_u = p.y / h_scale;
     let rs = regional_scale(y_u);
@@ -158,7 +209,12 @@ fn vertex_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (load > 0.0) {
             let n = avatar_normal(x_i);
             g -= load * n;
-            let rel = x_i - x_prev;
+            let body_disp = vec3<f32>(
+                params.pose_vel.x + params.pose_vel.w * (x_i.z - params.pose0.z),
+                params.pose_vel.y,
+                params.pose_vel.z - params.pose_vel.w * (x_i.x - params.pose0.x),
+            ) * params.dt;
+            let rel = (x_i - x_prev) - body_disp;
             g += friction_grad(rel, n, params.friction * load, params.friction_eps);
         }
     }

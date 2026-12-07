@@ -10,6 +10,7 @@ import { AvatarPanel } from './ui/AvatarPanel';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
+import { evaluateAnimation, type AnimationMode } from './sim/animations';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject } from './project/storage';
@@ -89,6 +90,8 @@ async function main(): Promise<void> {
   let solver: NedoSolver | null = null;
   let simPaused = false;
   let simStepsSinceReset = 0;
+  let motionMode: AnimationMode = 'idle';
+  let animTime = 0;
 
   let qualityMode: 'fast' | 'studio' | 'high' = 'studio';
   const qualityConfig = {
@@ -175,6 +178,9 @@ async function main(): Promise<void> {
       });
       viewport.bindSolver(solver);
       simStepsSinceReset = 0;
+      animTime = 0;
+      viewport.pose0 = [0, 0, 0, 0];
+      viewport.pose1 = [0, 0, 0, 0];
       gpuErrEl.hidden = true;
     } catch (err) {
       console.error('Mesh/Solver build failed:', err);
@@ -392,6 +398,12 @@ async function main(): Promise<void> {
     }
   });
 
+  const motionSelect = document.getElementById('motion-select') as HTMLSelectElement;
+  motionSelect.addEventListener('change', () => {
+    motionMode = motionSelect.value as AnimationMode;
+    animTime = 0;
+  });
+
   const qualitySelect = document.getElementById('quality-select') as HTMLSelectElement;
   qualitySelect.addEventListener('change', () => {
     qualityMode = qualitySelect.value as 'fast' | 'studio' | 'high';
@@ -450,6 +462,13 @@ async function main(): Promise<void> {
         // under reduced gravity so shoulder seams close over the shoulders before full drape!
         const sewT = Math.min(1.0, (simStepsSinceReset + 1) / 35);
         const gravScale = 0.2 + 0.8 * Math.min(1.0, Math.max(0.0, (simStepsSinceReset - 12) / 30));
+        if (simStepsSinceReset >= 35 && motionMode !== 'idle') {
+          animTime += Math.min(dtMs / 1000, 0.033);
+        }
+        const pose = evaluateAnimation(simStepsSinceReset >= 35 ? motionMode : 'idle', animTime);
+        viewport.pose0 = pose.pose0;
+        viewport.pose1 = pose.pose1;
+
         const sc = currentBodyScales();
         const g = viewport.grab;
         const floorBase = avatars ? avatars[avatarGender].mesh.floorY : (avatarGender === 'male' ? -1.02 : -0.96);
@@ -468,6 +487,9 @@ async function main(): Promise<void> {
           bodyScales: sc,
           grabTarget: g.active ? [g.target[0], g.target[1], g.target[2], g.strength] : [0, 0, 0, 0],
           grabVertexIndex: g.active ? g.vertexIndex : -1,
+          pose0: pose.pose0,
+          pose1: pose.pose1,
+          poseVel: pose.poseVel,
         });
         solver.encodeSubstep(enc, qualityConfig[qualityMode].iters);
         simStepsSinceReset++;

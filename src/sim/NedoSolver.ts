@@ -134,7 +134,7 @@ export class NedoSolver {
     const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
     const U = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
 
-    this.simParamsBuf = this._emptyBuf(144, U); // 9 x vec4
+    this.simParamsBuf = this._emptyBuf(192, U); // 12 x vec4
     this.nnParamsBuf = this._buf(new Uint32Array([this.numVerts, this.numParts, 0, 0]), U);
 
     this.posBuf = this._buf(mesh.positions, S);
@@ -489,8 +489,11 @@ export class NedoSolver {
     bodyScales = [1, 1, 1, 1] as [number, number, number, number],
     grabTarget = [0, 0, 0, 0] as [number, number, number, number],
     grabVertexIndex = -1,
+    pose0 = [0, 0, 0, 0] as [number, number, number, number],
+    pose1 = [0, 0, 0, 0] as [number, number, number, number],
+    poseVel = [0, 0, 0, 0] as [number, number, number, number],
   } = {}): void {
-    const buf = new ArrayBuffer(144);
+    const buf = new ArrayBuffer(192);
     const u32 = new Uint32Array(buf);
     const f32 = new Float32Array(buf);
 
@@ -538,6 +541,21 @@ export class NedoSolver {
     f32[33] = this.sdfMax[1];
     f32[34] = this.sdfMax[2];
     f32[35] = 0.0;
+
+    f32[36] = pose0[0];
+    f32[37] = pose0[1];
+    f32[38] = pose0[2];
+    f32[39] = pose0[3];
+
+    f32[40] = pose1[0];
+    f32[41] = pose1[1];
+    f32[42] = pose1[2];
+    f32[43] = pose1[3];
+
+    f32[44] = poseVel[0];
+    f32[45] = poseVel[1];
+    f32[46] = poseVel[2];
+    f32[47] = poseVel[3];
 
     this.device.queue.writeBuffer(this.simParamsBuf, 0, buf);
   }

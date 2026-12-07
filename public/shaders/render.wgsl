@@ -4,6 +4,8 @@ struct CameraUniforms {
     view_proj: mat4x4<f32>,
     eye_pos: vec4<f32>,
     color: vec4<f32>,       // rgb = avatar color, w = heatmap_blend (0 = fabric, 1 = fit heatmap)
+    pose0: vec4<f32>,       // (rootX, rootY, rootZ, rootYaw)
+    pose1: vec4<f32>,       // (legSwing, armSwing, armLift, torsoTwist)
 };
 
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
@@ -96,14 +98,61 @@ struct StaticVSOut {
     @location(1) norm: vec3<f32>,
 };
 
+fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3<f32>(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+}
+
+fn rot_y(v: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+}
+
+fn rot_z(v: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3<f32>(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+}
+
 @vertex
 fn static_vs(in: StaticVSIn) -> StaticVSOut {
     var out: StaticVSOut;
     // 3mm inward normal bias prevents curved cloth triangle midpoints from clipping through skin
-    let wp = in.pos - normalize(in.norm) * 0.003;
-    out.world_pos = wp;
-    out.norm = in.norm;
-    out.clip_pos = cam.view_proj * vec4<f32>(wp, 1.0);
+    var p = in.pos - normalize(in.norm) * 0.003;
+    var n = normalize(in.norm);
+
+    // Forward pose matching physics.wgsl inverse_pose()
+    let w_arm = smoothstep(0.16, 0.24, abs(p.x)) * smoothstep(-0.20, 0.05, p.y);
+    if (w_arm > 0.001) {
+        let s = select(-1.0, 1.0, p.x >= 0.0);
+        let sh = vec3<f32>(s * 0.17, 0.34, 0.0);
+        var rel = p - sh;
+        rel = rot_x(rel, -s * cam.pose1.y * w_arm);
+        rel = rot_z(rel, s * cam.pose1.z * w_arm);
+        p = sh + rel;
+        n = rot_z(rot_x(n, -s * cam.pose1.y * w_arm), s * cam.pose1.z * w_arm);
+    }
+
+    let w_leg = smoothstep(-0.14, -0.24, p.y);
+    if (w_leg > 0.001) {
+        let s = select(-1.0, 1.0, p.x >= 0.0);
+        let hip = vec3<f32>(s * 0.095, -0.16, 0.0);
+        p = hip + rot_x(p - hip, s * cam.pose1.x * w_leg);
+        n = rot_x(n, s * cam.pose1.x * w_leg);
+    }
+
+    let w_tw = smoothstep(-0.10, 0.32, p.y);
+    p = rot_y(p, cam.pose1.w * w_tw);
+    n = rot_y(n, cam.pose1.w * w_tw);
+
+    p = rot_y(p, cam.pose0.w) + cam.pose0.xyz;
+    n = rot_y(n, cam.pose0.w);
+
+    out.world_pos = p;
+    out.norm = n;
+    out.clip_pos = cam.view_proj * vec4<f32>(p, 1.0);
     return out;
 }
 
