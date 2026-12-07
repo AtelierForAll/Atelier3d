@@ -608,8 +608,8 @@ async function main(): Promise<void> {
 
   // 2D Tool segmented buttons
   const toolHints: Record<EditorTool, string> = {
-    select: 'Drag points to reshape · Double-click edge to add point · Scroll to zoom',
-    draw: 'Click to place pattern points · Click start point or Enter to close · Esc to cancel',
+    select: 'Drag points · Double-click point to curve · Double-click edge to add · Backspace/Right-click to delete',
+    draw: 'Click to place points · Backspace to undo point · Click start or Enter to close · Esc to cancel',
     seam: 'Click Edge A on one panel, then Edge B on another panel to sew together',
   };
   const toolGroup = document.getElementById('tool-group')!;

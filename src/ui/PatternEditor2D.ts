@@ -374,6 +374,7 @@ export class PatternEditor2D {
 
   private rafId: number | null = null;
   private destroyed = false;
+  private selectedPointIndex: number | null = null;
 
   constructor(container: HTMLElement, callbacks: PatternEditorCallbacks) {
     this.container = container;
@@ -421,6 +422,7 @@ export class PatternEditor2D {
     canvas.addEventListener('pointerleave', this.handlePointerLeave);
     canvas.addEventListener('wheel', this.handleWheel, { passive: false });
     canvas.addEventListener('dblclick', this.handleDoubleClick);
+    canvas.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('keydown', this.handleKeyDown);
 
     this.handleResize();
@@ -601,6 +603,7 @@ export class PatternEditor2D {
     this.canvas.removeEventListener('pointerleave', this.handlePointerLeave);
     this.canvas.removeEventListener('wheel', this.handleWheel);
     this.canvas.removeEventListener('dblclick', this.handleDoubleClick);
+    this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('keydown', this.handleKeyDown);
 
     this.canvas.remove();
@@ -1151,12 +1154,13 @@ export class PatternEditor2D {
       const nearVertex =
         pointer !== null &&
         Math.hypot(pointer.x - vertex.x, pointer.y - vertex.y) <= 8;
+      const isSelectedPt = this.selectedPointIndex === i;
       ctx.beginPath();
-      ctx.arc(vertex.x, vertex.y, nearVertex ? 5 : 3.7, 0, Math.PI * 2);
-      ctx.fillStyle = nearVertex ? '#dff2ff' : '#0b121b';
+      ctx.arc(vertex.x, vertex.y, nearVertex || isSelectedPt ? 5.2 : 3.7, 0, Math.PI * 2);
+      ctx.fillStyle = isSelectedPt ? '#ffcc66' : nearVertex ? '#dff2ff' : '#0b121b';
       ctx.fill();
-      ctx.strokeStyle = nearVertex ? '#ffffff' : '#8fd3ff';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = isSelectedPt ? '#ffffff' : nearVertex ? '#ffffff' : '#8fd3ff';
+      ctx.lineWidth = isSelectedPt ? 2 : 1.5;
       ctx.stroke();
     }
 
@@ -1793,6 +1797,7 @@ export class PatternEditor2D {
       if (vertexIndex !== null) {
         const point = selected.points[vertexIndex];
         if (point) {
+          this.selectedPointIndex = vertexIndex;
           const world = this.screenToWorld(position.x, position.y);
           const pointWorld = this.worldOfPoint(selected, point);
           this.capturePointer(event);
@@ -1805,11 +1810,13 @@ export class PatternEditor2D {
             moved: false,
           };
           this.canvas.style.cursor = 'grabbing';
+          this.requestRender();
           return;
         }
       }
     }
 
+    this.selectedPointIndex = null;
     const panel = this.hitPanelAt(position.x, position.y);
     if (panel) {
       if (panel.id !== this.selectedPanelId) {
@@ -2181,6 +2188,20 @@ export class PatternEditor2D {
     if (this.destroyed || this.tool !== 'select') return;
     event.preventDefault();
     const position = this.eventScreenPosition(event);
+
+    // Double-clicking a vertex toggles smooth Bezier curve handles <-> sharp corner
+    const selected = this.getSelectedPanel();
+    if (selected) {
+      const vertexIndex = this.hitVertex(selected, position.x, position.y);
+      if (vertexIndex !== null) {
+        this.togglePointCurve(selected, vertexIndex);
+        this.selectedPointIndex = vertexIndex;
+        this.emitChange(true);
+        this.requestRender();
+        return;
+      }
+    }
+
     const hit = this.nearestEdgeAt(position.x, position.y, 12);
     if (!hit) return;
     const panel = this.findPanel(hit.panelId);
@@ -2193,12 +2214,120 @@ export class PatternEditor2D {
     if (needsSelect) {
       this.selectedPanelId = panel.id;
     }
+    this.selectedPointIndex = hit.edgeIndex + 1;
     this.emitChange(true);
     if (needsSelect) {
       this.callbacks.onSelectPanel(panel.id);
     }
     this.requestRender();
   };
+
+  private handleContextMenu = (event: MouseEvent): void => {
+    if (this.destroyed || this.tool !== 'select') return;
+    event.preventDefault();
+    const position = this.eventScreenPosition(event);
+
+    // Right-click a vertex on the selected panel to delete it (if > 3 points)
+    const selected = this.getSelectedPanel();
+    if (selected) {
+      const vertexIndex = this.hitVertex(selected, position.x, position.y);
+      if (vertexIndex !== null) {
+        if (this.deletePoint(selected, vertexIndex)) {
+          this.selectedPointIndex = null;
+          this.emitChange(true);
+          this.requestRender();
+        }
+        return;
+      }
+    }
+
+    // Right-click an edge to curve / straighten that edge
+    const hit = this.nearestEdgeAt(position.x, position.y, 12);
+    if (!hit) return;
+    const panel = this.findPanel(hit.panelId);
+    if (!panel) return;
+    this.toggleEdgeCurve(panel, hit.edgeIndex);
+    const needsSelect = panel.id !== this.selectedPanelId;
+    if (needsSelect) this.selectedPanelId = panel.id;
+    this.emitChange(true);
+    if (needsSelect) this.callbacks.onSelectPanel(panel.id);
+    this.requestRender();
+  };
+
+  private togglePointCurve(panel: PatternPanel, pointIndex: number): void {
+    const count = panel.points.length;
+    if (count < 3) return;
+    const curr = panel.points[pointIndex];
+    const prev = panel.points[modIndex(pointIndex - 1, count)];
+    const next = panel.points[modIndex(pointIndex + 1, count)];
+    if (!curr || !prev || !next) return;
+
+    if (curr.inHandle || curr.outHandle) {
+      delete curr.inHandle;
+      delete curr.outHandle;
+      return;
+    }
+
+    let tx = next.x - prev.x;
+    let ty = next.y - prev.y;
+    const tlen = Math.hypot(tx, ty);
+    if (tlen < 1e-4) return;
+    tx /= tlen;
+    ty /= tlen;
+
+    const dIn = Math.hypot(curr.x - prev.x, curr.y - prev.y) * 0.28;
+    const dOut = Math.hypot(next.x - curr.x, next.y - curr.y) * 0.28;
+    curr.inHandle = { x: roundCm(-tx * dIn), y: roundCm(-ty * dIn) };
+    curr.outHandle = { x: roundCm(tx * dOut), y: roundCm(ty * dOut) };
+  }
+
+  private toggleEdgeCurve(panel: PatternPanel, edgeIndex: number): void {
+    const count = panel.points.length;
+    if (count < 3) return;
+    const a = panel.points[modIndex(edgeIndex, count)];
+    const b = panel.points[modIndex(edgeIndex + 1, count)];
+    if (!a || !b) return;
+
+    if (a.outHandle || b.inHandle) {
+      delete a.outHandle;
+      delete b.inHandle;
+      return;
+    }
+
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) return;
+    // Outward normal for CCW polygon is (dy, -dx) / len
+    const nx = dy / len;
+    const ny = -dx / len;
+    const bow = len * 0.16;
+    a.outHandle = { x: roundCm(dx / 3 + nx * bow), y: roundCm(dy / 3 + ny * bow) };
+    b.inHandle = { x: roundCm(-dx / 3 + nx * bow), y: roundCm(-dy / 3 + ny * bow) };
+  }
+
+  private deletePoint(panel: PatternPanel, pointIndex: number): boolean {
+    if (panel.points.length <= 3) return false;
+    if (pointIndex < 0 || pointIndex >= panel.points.length) return false;
+    panel.points.splice(pointIndex, 1);
+
+    // Update seams: remove seams attached to the removed edges, shift higher edge indices down
+    this.seams = this.seams.filter((seam) => {
+      if (seam.panelA === panel.id) {
+        if (seam.edgeA === pointIndex) return false;
+        if (seam.edgeA > pointIndex) seam.edgeA -= 1;
+      }
+      if (seam.panelB === panel.id) {
+        if (seam.edgeB === pointIndex) return false;
+        if (seam.edgeB > pointIndex) seam.edgeB -= 1;
+      }
+      return true;
+    });
+    if (this.pendingSeam && this.pendingSeam.panelId === panel.id) {
+      this.pendingSeam = null;
+    }
+    return true;
+  }
 
   private insertPointOnEdge(
     panel: PatternPanel,
@@ -2282,6 +2411,24 @@ export class PatternEditor2D {
       return;
     }
 
+    if (event.key === 'Backspace' || event.key === 'Delete') {
+      if (this.tool === 'draw' && this.draftPoints.length > 0) {
+        event.preventDefault();
+        this.undoDraftPoint();
+        return;
+      }
+      if (this.tool === 'select' && this.selectedPointIndex !== null) {
+        const panel = this.getSelectedPanel();
+        if (panel && this.deletePoint(panel, this.selectedPointIndex)) {
+          event.preventDefault();
+          this.selectedPointIndex = null;
+          this.emitChange(true);
+          this.requestRender();
+          return;
+        }
+      }
+    }
+
     if (event.key === 'Enter' && this.tool === 'draw') {
       event.preventDefault();
       if (this.draftPoints.length >= 3) this.closeDraftAsPanel();
@@ -2317,6 +2464,7 @@ export class PatternEditor2D {
   private selectPanel(panelId: string | null): void {
     if (this.selectedPanelId === panelId) return;
     this.selectedPanelId = panelId;
+    this.selectedPointIndex = null;
     this.callbacks.onSelectPanel(panelId);
     this.requestRender();
   }
