@@ -1410,22 +1410,66 @@ export class PatternEditor2D {
     return out;
   }
 
+  private panelSymmetryAxisX(panel: PatternPanel): number {
+    if (panel.points.length === 0) return 0;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const pt of panel.points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+    }
+    const mid = (minX + maxX) * 0.5;
+    return Math.abs(mid) < 0.25 ? 0 : mid;
+  }
+
   private findMirrorPointIndex(panel: PatternPanel, pointIndex: number): number | null {
     const pt = panel.points[pointIndex];
-    if (!pt || Math.abs(pt.x) < 0.15) return null;
+    const axisX = this.panelSymmetryAxisX(panel);
+    if (!pt || Math.abs(pt.x - axisX) < 0.15) return null;
+    const mirrorX = 2 * axisX - pt.x;
     let bestIdx: number | null = null;
-    let bestDist = 0.75; // cm tolerance
+    let bestDist = 1.2; // cm tolerance
     for (let i = 0; i < panel.points.length; i += 1) {
       if (i === pointIndex) continue;
       const other = panel.points[i];
       if (!other) continue;
-      const d = Math.hypot(other.x + pt.x, other.y - pt.y);
+      const d = Math.hypot(other.x - mirrorX, other.y - pt.y);
       if (d < bestDist) {
         bestDist = d;
         bestIdx = i;
       }
     }
     return bestIdx;
+  }
+
+  private findMirrorEdgeIndex(panel: PatternPanel, edgeIndex: number): number | null {
+    const count = panel.points.length;
+    if (count < 3) return null;
+    const axisX = this.panelSymmetryAxisX(panel);
+    const i0 = modIndex(edgeIndex, count);
+    const i1 = modIndex(edgeIndex + 1, count);
+    const a = panel.points[i0];
+    const b = panel.points[i1];
+    if (!a || !b) return null;
+    const midX = (a.x + b.x) * 0.5;
+    const midY = (a.y + b.y) * 0.5;
+    if (Math.abs(midX - axisX) < 0.15) return null;
+    const targetX = 2 * axisX - midX;
+
+    let bestEdge: number | null = null;
+    let bestDist = 1.5;
+    for (let e = 0; e < count; e += 1) {
+      if (e === i0) continue;
+      const p = panel.points[e];
+      const q = panel.points[modIndex(e + 1, count)];
+      if (!p || !q) continue;
+      const d = Math.hypot((p.x + q.x) * 0.5 - targetX, (p.y + q.y) * 0.5 - midY);
+      if (d < bestDist) {
+        bestDist = d;
+        bestEdge = e;
+      }
+    }
+    return bestEdge;
   }
 
   private drawDraft(ctx: CanvasRenderingContext2D): void {
@@ -2038,9 +2082,14 @@ export class PatternEditor2D {
     const ratio = targetLen / curLen;
     if (Math.abs(ratio - 1) < 1e-4) return false;
 
-    // If this edge is centered symmetrically across x = 0 (e.g. waist or hem), scale both ends around midpoint
+    const axisX = this.panelSymmetryAxisX(panel);
+    const mirrorEdge = this.symmetryMode ? this.findMirrorEdgeIndex(panel, edgeIndex) : null;
+
+    // If this edge is centered symmetrically across the axis (e.g. waist or hem), scale both ends around midpoint
     const symmetricHorizontal =
-      Math.abs(a.x + b.x) < 0.35 && Math.abs(a.y - b.y) < 0.35 && Math.abs(b.x - a.x) > 0.5;
+      Math.abs((a.x + b.x) * 0.5 - axisX) < 0.35 &&
+      Math.abs(a.y - b.y) < 0.35 &&
+      Math.abs(b.x - a.x) > 0.5;
     if (symmetricHorizontal) {
       const mx = (a.x + b.x) * 0.5;
       const my = (a.y + b.y) * 0.5;
@@ -2055,7 +2104,7 @@ export class PatternEditor2D {
       if (mirrorIdx !== null && mirrorIdx !== i0) {
         const m = panel.points[mirrorIdx];
         if (m) {
-          m.x = -b.x;
+          m.x = roundCm(2 * axisX - b.x);
           m.y = b.y;
         }
       }
@@ -2066,6 +2115,15 @@ export class PatternEditor2D {
     }
     if (b.inHandle) {
       b.inHandle = { x: roundCm(b.inHandle.x * ratio), y: roundCm(b.inHandle.y * ratio) };
+    }
+
+    if (mirrorEdge !== null && mirrorEdge !== i0) {
+      const ma = panel.points[modIndex(mirrorEdge, count)];
+      const mb = panel.points[modIndex(mirrorEdge + 1, count)];
+      if (ma && mb) {
+        if (b.inHandle) ma.outHandle = { x: -b.inHandle.x, y: b.inHandle.y };
+        if (a.outHandle) mb.inHandle = { x: -a.outHandle.x, y: a.outHandle.y };
+      }
     }
     return true;
   }
@@ -2427,7 +2485,8 @@ export class PatternEditor2D {
         if (this.drag.mirrorPointIndex !== null) {
           const mirror = panel.points[this.drag.mirrorPointIndex];
           if (mirror) {
-            mirror.x = -point.x;
+            const axisX = this.panelSymmetryAxisX(panel);
+            mirror.x = 2 * axisX - point.x;
             mirror.y = point.y;
           }
         }
@@ -2628,8 +2687,17 @@ export class PatternEditor2D {
     const panel = this.findPanel(hit.panelId);
     if (!panel) return;
 
+    const mirrorEdge = this.symmetryMode
+      ? this.findMirrorEdgeIndex(panel, hit.edgeIndex)
+      : null;
+
     const inserted = this.insertPointOnEdge(panel, hit.edgeIndex, hit.t);
     if (!inserted) return;
+
+    if (mirrorEdge !== null && mirrorEdge !== hit.edgeIndex) {
+      const adjustedMirrorEdge = mirrorEdge > hit.edgeIndex ? mirrorEdge + 1 : mirrorEdge;
+      this.insertPointOnEdge(panel, adjustedMirrorEdge, 1 - hit.t);
+    }
 
     const needsSelect = panel.id !== this.selectedPanelId;
     if (needsSelect) {
@@ -2643,6 +2711,20 @@ export class PatternEditor2D {
     this.requestRender();
   };
 
+  private deletePointWithSymmetry(panel: PatternPanel, pointIndex: number): boolean {
+    const mirrorIdx = this.symmetryMode
+      ? this.findMirrorPointIndex(panel, pointIndex)
+      : null;
+    if (mirrorIdx !== null && mirrorIdx !== pointIndex && panel.points.length > 4) {
+      const hi = Math.max(pointIndex, mirrorIdx);
+      const lo = Math.min(pointIndex, mirrorIdx);
+      const okHi = this.deletePoint(panel, hi);
+      const okLo = this.deletePoint(panel, lo);
+      return okHi || okLo;
+    }
+    return this.deletePoint(panel, pointIndex);
+  }
+
   private handleContextMenu = (event: MouseEvent): void => {
     if (this.destroyed || this.tool !== 'select') return;
     event.preventDefault();
@@ -2653,7 +2735,7 @@ export class PatternEditor2D {
     if (selected) {
       const vertexIndex = this.hitVertex(selected, position.x, position.y);
       if (vertexIndex !== null) {
-        if (this.deletePoint(selected, vertexIndex)) {
+        if (this.deletePointWithSymmetry(selected, vertexIndex)) {
           this.selectedPointIndex = null;
           this.emitChange(true);
           this.requestRender();
@@ -2667,7 +2749,13 @@ export class PatternEditor2D {
     if (!hit) return;
     const panel = this.findPanel(hit.panelId);
     if (!panel) return;
+    const mirrorEdge = this.symmetryMode
+      ? this.findMirrorEdgeIndex(panel, hit.edgeIndex)
+      : null;
     this.toggleEdgeCurve(panel, hit.edgeIndex);
+    if (mirrorEdge !== null && mirrorEdge !== hit.edgeIndex) {
+      this.toggleEdgeCurve(panel, mirrorEdge);
+    }
     const needsSelect = panel.id !== this.selectedPanelId;
     if (needsSelect) this.selectedPanelId = panel.id;
     this.emitChange(true);
@@ -2841,7 +2929,7 @@ export class PatternEditor2D {
       }
       if (this.tool === 'select' && this.selectedPointIndex !== null) {
         const panel = this.getSelectedPanel();
-        if (panel && this.deletePoint(panel, this.selectedPointIndex)) {
+        if (panel && this.deletePointWithSymmetry(panel, this.selectedPointIndex)) {
           event.preventDefault();
           this.selectedPointIndex = null;
           this.emitChange(true);
