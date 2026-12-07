@@ -26,8 +26,9 @@ html, body, #app {
   flex-direction: column;
 }
 
+/* Top Bar */
 .topbar {
-  height: 46px;
+  height: 44px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -35,13 +36,14 @@ html, body, #app {
   padding: 0 14px;
   gap: 10px;
   flex-shrink: 0;
+  z-index: 30;
 }
 
 .brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-right: 8px;
+  margin-right: 6px;
 }
 .brand-dot {
   width: 9px;
@@ -54,15 +56,181 @@ html, body, #app {
   font-size: 14px;
   letter-spacing: -0.01em;
 }
-.brand-tag {
-  font-size: 10px;
-  color: var(--muted);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 2px 6px;
+
+/* Dropdown Menus */
+.menu-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
+.dropdown {
+  position: relative;
+}
+
+.menu-trigger {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.menu-trigger:hover,
+.dropdown.open .menu-trigger {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.dropdown-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 210px;
+  background: #1b1f2a;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 5px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  z-index: 50;
+}
+.dropdown.open .dropdown-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.menu-wide {
+  min-width: 245px;
+}
+
+.menu-item {
+  background: transparent;
+  color: var(--text);
+  border: none;
+  border-radius: 5px;
+  padding: 6px 10px;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.menu-item:hover {
+  background: rgba(91, 156, 246, 0.16);
+  color: #ffffff;
+}
+.menu-toggle .check::after {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+.menu-toggle.active .check::after {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.menu-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.menu-field select {
+  flex: 1;
+  max-width: 150px;
+}
+
+.menu-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 4px;
+}
+
+/* Tab Strip */
+.tabbar {
+  height: 32px;
+  background: #141720;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  gap: 4px;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+.tabbar-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+.tab {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+}
+.tab.active {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 500;
+}
+.tab-close {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.tab-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.tab-add {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tab-add:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* Buttons & Controls */
 .toolbar-group {
   display: flex;
   align-items: center;
@@ -107,6 +275,7 @@ html, body, #app {
   background: #73acfb;
 }
 
+/* Workspace Panes */
 .workspace {
   flex: 1;
   display: grid;
@@ -124,7 +293,7 @@ html, body, #app {
 .pane:last-child { border-right: none; }
 
 .pane-header {
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
   display: flex;
   align-items: center;

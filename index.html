@@ -12,60 +12,97 @@
       <div class="brand">
         <span class="brand-dot"></span>
         <span class="brand-name">Atelier 3D</span>
-        <span class="brand-tag">NeDO WebGPU</span>
       </div>
 
-      <div class="toolbar-group">
-        <select id="preset-select" title="Starter garment">
-          <option value="dress" selected>Bodice + A-Line Dress</option>
-          <option value="top">Classic Top</option>
-        </select>
-        <button id="btn-save-proj" class="btn" title="Save .atelier.json">Save</button>
-        <button id="btn-load-proj" class="btn" title="Load .atelier.json">Load</button>
-        <input id="proj-file-input" type="file" accept=".json,.atelier.json" hidden />
-        <button id="btn-import-svg" class="btn">Import SVG</button>
-        <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" hidden />
-        <button id="btn-export-svg" class="btn">Export SVG</button>
-      </div>
+      <!-- Clean Dropdown Menus -->
+      <nav class="menu-bar">
+        <div class="dropdown">
+          <button class="menu-trigger" data-menu="file">File ▾</button>
+          <div class="dropdown-menu" id="menu-file">
+            <button class="menu-item" id="mi-new-blank">New Blank Tab</button>
+            <button class="menu-item" id="mi-new-dress">New: Bodice + A-Line Dress</button>
+            <button class="menu-item" id="mi-new-top">New: Classic Top</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-import-svg">Import SVG (New Tab)…</button>
+            <button class="menu-item" id="mi-export-svg">Export SVG (1:1 cm)</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-open-proj">Open .atelier.json (New Tab)…</button>
+            <button class="menu-item" id="mi-save-proj">Save .atelier.json</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-snapshot">Save Lookbook PNG</button>
+          </div>
+        </div>
 
+        <div class="dropdown">
+          <button class="menu-trigger" data-menu="pattern">Pattern ▾</button>
+          <div class="dropdown-menu" id="menu-pattern">
+            <button class="menu-item" id="mi-mirror">Mirror Selected Panel</button>
+            <button class="menu-item" id="mi-delete-panel">Delete Selected Panel</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-fit2d">Fit 2D View</button>
+          </div>
+        </div>
+
+        <div class="dropdown">
+          <button class="menu-trigger" data-menu="studio">Studio ▾</button>
+          <div class="dropdown-menu menu-wide" id="menu-studio">
+            <div class="menu-field">
+              <label for="avatar-select">Avatar</label>
+              <select id="avatar-select">
+                <option value="female" selected>Female</option>
+                <option value="male">Male</option>
+                <option value="hidden">Hidden</option>
+              </select>
+            </div>
+            <div class="menu-field">
+              <label for="motion-select">Motion</label>
+              <select id="motion-select">
+                <option value="idle" selected>Idle</option>
+                <option value="walk">Runway Walk</option>
+                <option value="jump">Jump</option>
+                <option value="dance">Rumba Dance</option>
+              </select>
+            </div>
+            <div class="menu-field">
+              <label for="quality-select">Quality</label>
+              <select id="quality-select">
+                <option value="fast">Fast (3.0cm · 16it)</option>
+                <option value="studio" selected>Studio (2.2cm · 24it)</option>
+                <option value="high">High (1.8cm · 28it)</option>
+              </select>
+            </div>
+            <div class="menu-sep"></div>
+            <button class="menu-item menu-toggle" id="btn-grab3d"><span>Grab 3D Cloth</span><span class="check"></span></button>
+            <button class="menu-item menu-toggle" id="btn-heatmap"><span>Fit / Tension Map</span><span class="check"></span></button>
+            <button class="menu-item menu-toggle" id="btn-turntable"><span>Turntable Spin</span><span class="check"></span></button>
+          </div>
+        </div>
+      </nav>
+
+      <!-- Core 2D Drafting Tools -->
       <div class="toolbar-group segmented" id="tool-group">
         <button class="btn active" data-tool="select" title="Select & Edit (V)">Select</button>
         <button class="btn" data-tool="draw" title="Draw New Panel (P)">Draw</button>
         <button class="btn" data-tool="seam" title="Sew Edges (S)">Seam</button>
       </div>
 
-      <div class="toolbar-group">
-        <button id="btn-mirror" class="btn" title="Mirror selected panel">Mirror</button>
-        <button id="btn-fit2d" class="btn" title="Fit 2D view">Fit 2D</button>
-      </div>
-
       <div class="toolbar-spacer"></div>
 
+      <!-- Essential Live Simulation Controls -->
       <div class="toolbar-group">
-        <select id="avatar-select" title="Full-body avatar">
-          <option value="female" selected>Avatar: Female</option>
-          <option value="male">Avatar: Male</option>
-          <option value="hidden">Avatar: Hidden</option>
-        </select>
-        <select id="motion-select" title="Avatar animation">
-          <option value="idle" selected>Motion: Idle</option>
-          <option value="walk">Motion: Runway Walk</option>
-          <option value="jump">Motion: Jump</option>
-          <option value="dance">Motion: Rumba Dance</option>
-        </select>
-        <select id="quality-select" title="Cloth mesh & solver quality">
-          <option value="fast">Fast (3.0cm · 16it)</option>
-          <option value="studio" selected>Studio (2.2cm · 24it)</option>
-          <option value="high">High (1.8cm · 28it)</option>
-        </select>
-        <button id="btn-grab3d" class="btn" title="Drag cloth in 3D · Shift+Click to Pin">Grab 3D</button>
-        <button id="btn-heatmap" class="btn" title="Fit / Tension Heatmap (Blue=Loose, Green=Fit, Red=Tight)">Fit Map</button>
-        <button id="btn-snapshot" class="btn" title="Save Studio PNG Snapshot">PNG</button>
-        <button id="btn-sim-toggle" class="btn primary">Pause</button>
         <button id="btn-sim-reset" class="btn" title="Re-arrange panels and sew garment onto avatar">Sew &amp; Fit</button>
-        <button id="btn-turntable" class="btn">Spin</button>
+        <button id="btn-sim-toggle" class="btn primary">Pause</button>
       </div>
+
+      <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" hidden />
+      <input id="proj-file-input" type="file" accept=".json,.atelier.json" hidden />
     </header>
+
+    <!-- Multi-Tab Garment Strip -->
+    <div class="tabbar" id="tabbar">
+      <div class="tabbar-tabs" id="tabs-list"></div>
+      <button class="tab-add" id="btn-add-tab" title="New blank pattern tab">+</button>
+    </div>
 
     <main class="workspace">
       <section class="pane pane-2d">
@@ -78,7 +115,7 @@
 
       <section class="pane pane-3d">
         <div class="pane-header">
-          <span>3D Dress Form &amp; Live Simulation</span>
+          <span>3D Avatar &amp; Simulation</span>
           <span class="pane-stats" id="stats-3d">Initializing WebGPU…</span>
         </div>
         <div class="pane-body">
