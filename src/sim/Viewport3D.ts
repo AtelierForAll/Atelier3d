@@ -86,7 +86,10 @@ export class Viewport3D {
   showDressForm = true;
   turntable = false;
   heatmapMode = false;
+  arrangeMode = false;
   tool: Viewport3DTool = 'orbit';
+  onPanelSelect?: (panelIndex: number) => void;
+  onPanelArrangeCommit?: (panelIndex: number, dx: number, dy: number, dz: number) => void;
 
   readonly grab: GrabState = {
     active: false,
@@ -252,8 +255,89 @@ export class Viewport3D {
     let panMode = false;
     let lastX = 0;
     let lastY = 0;
+    let arrangeDrag: {
+      panelIndex: number;
+      planeNormal: [number, number, number];
+      planePoint: [number, number, number];
+      lastHit: [number, number, number];
+      totalDelta: [number, number, number];
+    } | null = null;
+
+    const intersectPlane = (
+      ray: { origin: [number, number, number]; dir: [number, number, number] },
+      planePt: [number, number, number],
+      planeN: [number, number, number],
+    ): [number, number, number] | null => {
+      const denom = ray.dir[0] * planeN[0] + ray.dir[1] * planeN[1] + ray.dir[2] * planeN[2];
+      if (Math.abs(denom) < 1e-4) return null;
+      const t =
+        ((planePt[0] - ray.origin[0]) * planeN[0] +
+          (planePt[1] - ray.origin[1]) * planeN[1] +
+          (planePt[2] - ray.origin[2]) * planeN[2]) /
+        denom;
+      if (t <= 0.05) return null;
+      return [
+        ray.origin[0] + ray.dir[0] * t,
+        ray.origin[1] + ray.dir[1] * t,
+        ray.origin[2] + ray.dir[2] * t,
+      ];
+    };
 
     this.canvas.addEventListener('pointerdown', async (e) => {
+      // In Arrange mode (simulation paused), left-dragging a floating panel moves it on its hanging plane
+      if (
+        this.arrangeMode &&
+        this.tool !== 'grab' &&
+        e.button === 0 &&
+        !e.altKey &&
+        !e.shiftKey &&
+        this.boundSolver
+      ) {
+        const solver = this.boundSolver;
+        const ray = this._screenRay(e.clientX, e.clientY);
+        const positions = solver.getArrangePositions();
+        let bestIdx = -1;
+        let bestScore = Infinity;
+        let bestPos: [number, number, number] = [0, 0, 0];
+
+        for (let i = 0; i < solver.numVerts; i++) {
+          const px = positions[i * 4 + 0]!;
+          const py = positions[i * 4 + 1]!;
+          const pz = positions[i * 4 + 2]!;
+          const ox = px - ray.origin[0], oy = py - ray.origin[1], oz = pz - ray.origin[2];
+          const t = ox * ray.dir[0] + oy * ray.dir[1] + oz * ray.dir[2];
+          if (t <= 0.05) continue;
+          const cx = ray.origin[0] + ray.dir[0] * t - px;
+          const cy = ray.origin[1] + ray.dir[1] * t - py;
+          const cz = ray.origin[2] + ray.dir[2] * t - pz;
+          const perpDist = Math.hypot(cx, cy, cz);
+          if (perpDist < 0.065 && perpDist + t * 0.015 < bestScore) {
+            bestScore = perpDist + t * 0.015;
+            bestIdx = i;
+            bestPos = [px, py, pz];
+          }
+        }
+
+        if (bestIdx >= 0) {
+          const panelIndex = solver.panelIds[bestIdx]!;
+          // Hanging plane aligns with the dominant horizontal viewing axis (XY from front/back, YZ from side)
+          const planeNormal: [number, number, number] =
+            Math.abs(Math.cos(this.yaw)) >= Math.abs(Math.sin(this.yaw)) ? [0, 0, 1] : [1, 0, 0];
+          const hit = intersectPlane(ray, bestPos, planeNormal) ?? bestPos;
+          arrangeDrag = {
+            panelIndex,
+            planeNormal,
+            planePoint: [...bestPos],
+            lastHit: [...hit],
+            totalDelta: [0, 0, 0],
+          };
+          this.onPanelSelect?.(panelIndex);
+          this.canvas.style.cursor = 'grabbing';
+          this.canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
+
       const wantGrab = (this.tool === 'grab' || e.altKey || e.shiftKey) && e.button === 0 && this.boundSolver;
       if (wantGrab && this.boundSolver) {
         const solver = this.boundSolver;
@@ -305,6 +389,21 @@ export class Viewport3D {
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
+      if (arrangeDrag && this.boundSolver) {
+        const ray = this._screenRay(e.clientX, e.clientY);
+        const hit = intersectPlane(ray, arrangeDrag.planePoint, arrangeDrag.planeNormal);
+        if (hit) {
+          const dx = hit[0] - arrangeDrag.lastHit[0];
+          const dy = hit[1] - arrangeDrag.lastHit[1];
+          const dz = hit[2] - arrangeDrag.lastHit[2];
+          arrangeDrag.lastHit = hit;
+          arrangeDrag.totalDelta[0] += dx;
+          arrangeDrag.totalDelta[1] += dy;
+          arrangeDrag.totalDelta[2] += dz;
+          this.boundSolver.translatePanel(arrangeDrag.panelIndex, dx, dy, dz);
+        }
+        return;
+      }
       if (this.grab.active) {
         const ray = this._screenRay(e.clientX, e.clientY);
         this.grab.target = [
@@ -328,6 +427,14 @@ export class Viewport3D {
     });
 
     const endDrag = () => {
+      if (arrangeDrag) {
+        const { panelIndex, totalDelta } = arrangeDrag;
+        arrangeDrag = null;
+        this.canvas.style.cursor = this.tool === 'grab' ? 'crosshair' : 'grab';
+        if (Math.hypot(totalDelta[0], totalDelta[1], totalDelta[2]) > 1e-4) {
+          this.onPanelArrangeCommit?.(panelIndex, totalDelta[0], totalDelta[1], totalDelta[2]);
+        }
+      }
       dragging = false;
       this.grab.active = false;
     };

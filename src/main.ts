@@ -231,6 +231,29 @@ async function main(): Promise<void> {
       viewport = new Viewport3D(device, canvas3d, renderCode);
       viewport.setLoadedAvatarMeshes({ female: femaleAv.mesh, male: maleAv.mesh });
       viewport.rebuildAvatarMesh(avatarGender, measurements);
+      viewport.onPanelSelect = (panelIndex) => {
+        const project = getProject();
+        const panel = project.panels[panelIndex];
+        if (panel && project.selectedPanelId !== panel.id) {
+          project.selectedPanelId = panel.id;
+          syncUI();
+        }
+      };
+      viewport.onPanelArrangeCommit = (panelIndex, dx, dy, dz) => {
+        const project = getProject();
+        const panel = project.panels[panelIndex];
+        if (!panel) return;
+        pushUndoState();
+        panel.placement = {
+          ...panel.placement,
+          position: {
+            x: Math.round((panel.placement.position.x + dx) * 1000) / 1000,
+            y: Math.round((panel.placement.position.y + dy) * 1000) / 1000,
+            z: Math.round((panel.placement.position.z + dz) * 1000) / 1000,
+          },
+        };
+        scheduleAutosave();
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       statsEl.textContent = 'WebGPU init failed';
@@ -258,9 +281,12 @@ async function main(): Promise<void> {
   }
 
   const simToggleBtn = document.getElementById('btn-sim-toggle')!;
+  const arrangeBtn = document.getElementById('btn-sim-arrange')!;
   function setSimPaused(paused: boolean): void {
     simPaused = paused;
     simToggleBtn.textContent = simPaused ? 'Simulate' : 'Pause';
+    if (viewport) viewport.arrangeMode = simPaused;
+    arrangeBtn.classList.toggle('active', simPaused);
   }
 
   function rebuildSimulation(opts: { startSim?: boolean; forcePause?: boolean } = {}): void {

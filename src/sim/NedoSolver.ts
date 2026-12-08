@@ -114,6 +114,8 @@ export class NedoSolver {
   private bgApply0!: GPUBindGroup;
   private bgApply1!: GPUBindGroup;
 
+  readonly panelIds: Uint32Array;
+  private arrangePositionsCPU: Float32Array;
   private pinTargetsCPU: Float32Array;
   private readbackBuf: GPUBuffer;
   private allBuffers: GPUBuffer[] = [];
@@ -139,6 +141,8 @@ export class NedoSolver {
     this.nnParamsBuf = this._buf(new Uint32Array([this.numVerts, this.numParts, 0, 0]), U);
     this.limbCapsulesBuf = this._emptyBuf(8 * 8 * 4, S); // 16 x vec4 (8 limb capsules)
 
+    this.panelIds = new Uint32Array(mesh.panelIds);
+    this.arrangePositionsCPU = new Float32Array(mesh.positions);
     this.posBuf = this._buf(mesh.positions, S);
     this.velBuf = this._buf(mesh.velocities, S);
     this.inertialBuf = this._buf(mesh.positions, S);
@@ -475,6 +479,26 @@ export class NedoSolver {
     this.pinTargetsCPU[off + 3] = wasPinned ? 0.0 : 1.0;
     this.device.queue.writeBuffer(this.pinTargetsBuf, off * 4, this.pinTargetsCPU.buffer, off * 4, 16);
     return !wasPinned;
+  }
+
+  getArrangePositions(): Float32Array {
+    return this.arrangePositionsCPU;
+  }
+
+  /** Shift all vertices of a panel in-place on the GPU (for 60 FPS 3D Arrange dragging). */
+  translatePanel(panelIndex: number, dx: number, dy: number, dz: number): void {
+    const pos = this.arrangePositionsCPU;
+    const ids = this.panelIds;
+    for (let i = 0; i < this.numVerts; i++) {
+      if (ids[i] === panelIndex) {
+        pos[i * 4 + 0] = pos[i * 4 + 0]! + dx;
+        pos[i * 4 + 1] = pos[i * 4 + 1]! + dy;
+        pos[i * 4 + 2] = pos[i * 4 + 2]! + dz;
+      }
+    }
+    this.device.queue.writeBuffer(this.posBuf, 0, pos.buffer, pos.byteOffset, pos.byteLength);
+    this.device.queue.writeBuffer(this.candidateBuf, 0, pos.buffer, pos.byteOffset, pos.byteLength);
+    this.device.queue.writeBuffer(this.inertialBuf, 0, pos.buffer, pos.byteOffset, pos.byteLength);
   }
 
   updateLimbCapsules(limbCapsules: Float32Array): void {
