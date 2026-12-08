@@ -25,6 +25,7 @@
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-import-svg">Import SVG (New Tab)…</button>
             <button class="menu-item" id="mi-export-svg">Export SVG (1:1 cm)</button>
+            <button class="menu-item" id="mi-print-pdf">Print 1:1 Pattern (PDF)…</button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-open-proj">Open .atelier.json (New Tab)…</button>
             <button class="menu-item" id="mi-save-proj">Save .atelier.json</button>
@@ -151,6 +152,36 @@
       </aside>
     </main>
   </div>
+  <!-- 1:1 Print Export Modal -->
+  <div id="print-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-labelledby="print-modal-title">
+      <div class="modal-header">
+        <span id="print-modal-title">Print 1:1 Pattern (PDF)</span>
+        <button id="btn-print-close" class="modal-close" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-field">
+          <label for="print-paper-select">Paper Size</label>
+          <select id="print-paper-select">
+            <option value="letter" selected>US Letter (8.5 × 11 in — Tiled)</option>
+            <option value="a4">A4 (210 × 297 mm — Tiled)</option>
+            <option value="a0">A0 Plotter (841 × 1189 mm)</option>
+          </select>
+        </div>
+        <div class="modal-field">
+          <label for="print-sa-input">Seam Allowance (cm)</label>
+          <input id="print-sa-input" type="number" min="0" max="3" step="0.5" value="1.0" />
+        </div>
+        <div id="print-summary" class="modal-summary"></div>
+        <p class="modal-note">Includes 5×5 cm scale check square, registration crosshairs, and grainlines. Print at <strong>100% / Actual Size</strong>.</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-print-cancel" class="btn">Cancel</button>
+        <button id="btn-print-download" class="btn primary">Download 1:1 PDF</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

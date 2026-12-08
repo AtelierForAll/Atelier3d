@@ -3,6 +3,7 @@
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
+import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { DEFAULT_FABRICS } from './fabric/presets';
 import { FabricPanel } from './ui/FabricPanel';
@@ -546,6 +547,62 @@ async function main(): Promise<void> {
     const project = getProject();
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(project.panels, 1.0));
+  });
+
+  // 1:1 Print Export (PDF) modal
+  const printModal = document.getElementById('print-modal') as HTMLElement;
+  const printPaperSelect = document.getElementById('print-paper-select') as HTMLSelectElement;
+  const printSaInput = document.getElementById('print-sa-input') as HTMLInputElement;
+  const printSummaryEl = document.getElementById('print-summary') as HTMLElement;
+  const printDownloadBtn = document.getElementById('btn-print-download') as HTMLButtonElement;
+
+  const updatePrintSummary = () => {
+    const project = getProject();
+    const paper = printPaperSelect.value as PaperFormat;
+    const sa = Math.max(0, Math.min(3, Number.parseFloat(printSaInput.value) || 0));
+    const plan = planPdfTiles(project.panels, paper, sa);
+    if (plan.totalPages === 0) {
+      printSummaryEl.textContent = 'No pattern panels to print.';
+      printDownloadBtn.disabled = true;
+    } else {
+      const grid = plan.cols === 1 && plan.rows === 1 ? 'single sheet' : `${plan.cols}×${plan.rows} tile grid`;
+      printSummaryEl.textContent = `${plan.totalPages} page${plan.totalPages > 1 ? 's' : ''} (${grid}) · ${plan.patternWidthCm.toFixed(1)} × ${plan.patternHeightCm.toFixed(1)} cm`;
+      printDownloadBtn.disabled = false;
+    }
+  };
+  const closePrintModal = () => {
+    printModal.hidden = true;
+  };
+  document.getElementById('mi-print-pdf')!.addEventListener('click', () => {
+    closeMenus();
+    updatePrintSummary();
+    printModal.hidden = false;
+  });
+  printPaperSelect.addEventListener('change', updatePrintSummary);
+  printSaInput.addEventListener('input', updatePrintSummary);
+  document.getElementById('btn-print-close')!.addEventListener('click', closePrintModal);
+  document.getElementById('btn-print-cancel')!.addEventListener('click', closePrintModal);
+  printModal.addEventListener('click', (e) => {
+    if (e.target === printModal) closePrintModal();
+  });
+  printDownloadBtn.addEventListener('click', () => {
+    const project = getProject();
+    const paper = printPaperSelect.value as PaperFormat;
+    const sa = Math.max(0, Math.min(3, Number.parseFloat(printSaInput.value) || 0));
+    const pdfBytes = exportPanelsToPdf(project.panels, {
+      projectName: project.name,
+      paper,
+      seamAllowanceCm: sa,
+    });
+    const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug || 'pattern'}-1to1-${paper}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+    closePrintModal();
   });
 
   const projInput = document.getElementById('proj-file-input') as HTMLInputElement;
