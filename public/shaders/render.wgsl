@@ -3,6 +3,7 @@
 
 struct CameraUniforms {
     view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
     eye_pos: vec4<f32>,
     color: vec4<f32>,       // rgb = figure baseColor, w = heatmap_blend (0 = PBR fabric, 1 = fit heatmap)
 };
@@ -35,7 +36,19 @@ struct StudioUniforms {
 // Skeletal skinning matrices (24 bones, column-major mat4x4) for the avatar pipeline
 @group(1) @binding(0) var<storage, read> bone_mats: array<mat4x4<f32>>;
 
+// Optional 360-degree equirectangular environment panorama (group 2)
+@group(2) @binding(0) var env_tex: texture_2d<f32>;
+@group(2) @binding(1) var env_sampler: sampler;
+
 const PI: f32 = 3.14159265359;
+
+fn sample_env_linear(dir: vec3<f32>) -> vec3<f32> {
+    let d = normalize(dir);
+    let u = atan2(d.z, d.x) / (2.0 * PI) + 0.5;
+    let v = acos(clamp(d.y, -1.0, 1.0)) / PI;
+    let srgb = textureSampleLevel(env_tex, env_sampler, vec2<f32>(u, v), 0.0).rgb;
+    return pow(max(srgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+}
 
 // ---------------------------------------------------------------------------
 // Shared shading helpers
@@ -148,6 +161,19 @@ fn backdrop_vs(@builtin(vertex_index) vid: u32) -> BackdropOut {
 
 @fragment
 fn backdrop_fs(in: BackdropOut) -> @location(0) vec4<f32> {
+    // Reconstruct exact world ray for 360-degree equirectangular panorama
+    let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, in.uv.y * 2.0 - 1.0);
+    let far_h = cam.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
+    let ray_dir = normalize(far_h.xyz / max(abs(far_h.w), 1e-5) - cam.eye_pos.xyz);
+    let env_lin = sample_env_linear(ray_dir);
+
+    if (studio.figure_mat.w > 0.5) {
+        let d = length((in.uv - vec2<f32>(0.5, 0.5)) * vec2<f32>(1.0, 1.1));
+        let vig = 1.0 - 0.18 * smoothstep(0.45, 1.15, d);
+        let col = pow(clamp(env_lin * vig, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
+        return vec4<f32>(col, 1.0);
+    }
+
     let t = smoothstep(0.0, 1.0, in.uv.y);
     var col = mix(studio.bg_bottom.rgb, studio.bg_top.rgb, t);
 
@@ -208,6 +234,13 @@ fn floor_fs(in: FloorOut) -> @location(0) vec4<f32> {
     // Soft contact occlusion beneath the avatar's feet.
     let contact = smoothstep(0.18, 1.15, r);
     let ao = mix(0.28, 1.0, contact);
+    let radial_fade = 1.0 - smoothstep(1.2, 4.2, r);
+
+    // In 360-degree photo environments, act as a transparent shadow-catcher on the real ground!
+    if (studio.figure_mat.w > 0.5) {
+        let shadow_alpha = clamp((1.0 - sh) * 0.62 + (1.0 - contact) * 0.32, 0.0, 0.72) * radial_fade;
+        return vec4<f32>(0.02, 0.02, 0.03, shadow_alpha);
+    }
 
     let albedo = studio.floor_color.rgb;
     let rough = clamp(studio.floor_color.w, 0.04, 1.0);
@@ -218,8 +251,7 @@ fn floor_fs(in: FloorOut) -> @location(0) vec4<f32> {
     col = col + studio.key_color.rgb * gloss * mix(0.4, 1.0, contact);
     col = tonemap_gamma(col, studio.bg_top.w);
 
-    let alpha = 1.0 - smoothstep(1.2, 4.2, r);
-    return vec4<f32>(col, alpha);
+    return vec4<f32>(col, radial_fade);
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +329,9 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
     let heat_albedo = pow(max(strain_heatmap(in.strain), vec3<f32>(0.0)), vec3<f32>(2.2));
     let base = mix(fabric_albedo, heat_albedo, heat_on);
 
-    let hemi = mix(studio.hemi_ground.rgb, studio.hemi_sky.rgb, n_bump.y * 0.5 + 0.5);
+    let env_bounce = sample_env_linear(n_bump);
+    let hemi_base = mix(studio.hemi_ground.rgb, studio.hemi_sky.rgb, n_bump.y * 0.5 + 0.5);
+    let hemi = select(hemi_base, mix(hemi_base, env_bounce, 0.52), studio.figure_mat.w > 0.5);
 
     // GGX key specular.
     let n_dot_v = max(dot(n_bump, v), 1e-4);
@@ -428,7 +462,9 @@ fn static_fs(in: StaticVSOut) -> @location(0) vec4<f32> {
     let n_dot_v = max(dot(n, v), 1e-4);
     let ndl = max(dot(n, key), 0.0);
     let ndl_wrap = max((dot(n, key) + subsurface) / (1.0 + subsurface), 0.0);
-    let hemi = mix(studio.hemi_ground.rgb, studio.hemi_sky.rgb, n.y * 0.5 + 0.5);
+    let env_bounce = sample_env_linear(n);
+    let hemi_base = mix(studio.hemi_ground.rgb, studio.hemi_sky.rgb, n.y * 0.5 + 0.5);
+    let hemi = select(hemi_base, mix(hemi_base, env_bounce, 0.52), studio.figure_mat.w > 0.5);
 
     let h = normalize(key + v);
     let n_dot_h = max(dot(n, h), 0.0);

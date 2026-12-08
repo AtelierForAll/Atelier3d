@@ -7,7 +7,15 @@
 // The studio uniform block is intentionally fixed at 64 floats (16 x vec4<f32>)
 // so it maps 1:1 onto a single WGSL `struct` with 256-byte size / alignment.
 
-export type StudioSceneId = 'daylight-loft' | 'white-cyclorama' | 'golden-editorial' | 'dark-runway';
+export type StudioSceneId =
+  | 'daylight-loft'
+  | 'white-cyclorama'
+  | 'golden-editorial'
+  | 'dark-runway'
+  | 'home'
+  | 'industrial'
+  | 'forest'
+  | 'courtyard';
 
 export type FigureFinishId = 'bisque' | 'porcelain' | 'linen-form' | 'warm-skin';
 
@@ -50,6 +58,8 @@ export interface StudioSceneConfig {
   floorRoughness: number;
   /** Strength of the projected key-light floor shadow (0..1). */
   shadowStrength: number;
+  /** Optional relative path to a 360-degree equirectangular panorama under public/. */
+  envMapPath?: string;
 }
 
 /** A mannequin / figure material finish. */
@@ -190,6 +200,118 @@ export const STUDIO_SCENES: Record<StudioSceneId, StudioSceneConfig> = {
     floorColor: [0.13, 0.135, 0.15],
     floorRoughness: 0.44,
     shadowStrength: 0.72,
+  },
+
+  home: {
+    id: 'home',
+    name: 'Sunlit Home',
+    description:
+      '360° warm wood-lined living room with soft natural window daylight and grounded shadow-catcher floor.',
+    backgroundTop: [0.72, 0.65, 0.56],
+    backgroundBottom: [0.42, 0.36, 0.29],
+    exposure: 1.0,
+    key: {
+      direction: dir(-0.55, 0.52, 0.65),
+      color: [2.2, 2.02, 1.76],
+    },
+    fill: {
+      direction: dir(0.62, 0.28, -0.48),
+      color: [0.68, 0.64, 0.58],
+    },
+    rim: {
+      direction: dir(0.12, 0.45, -0.88),
+      color: [0.85, 0.76, 0.64],
+    },
+    hemisphereSky: [0.58, 0.54, 0.48],
+    hemisphereGround: [0.38, 0.30, 0.22],
+    floorColor: [0.45, 0.36, 0.26],
+    floorRoughness: 0.62,
+    shadowStrength: 0.56,
+    envMapPath: 'envs/home.jpg',
+  },
+
+  industrial: {
+    id: 'industrial',
+    name: 'Industrial Warehouse',
+    description:
+      '360° concrete warehouse hall with cool overhead clerestory skylights and crisp architectural shadows.',
+    backgroundTop: [0.46, 0.50, 0.55],
+    backgroundBottom: [0.24, 0.26, 0.29],
+    exposure: 1.02,
+    key: {
+      direction: dir(-0.35, 0.78, 0.52),
+      color: [2.35, 2.40, 2.52],
+    },
+    fill: {
+      direction: dir(0.65, 0.32, 0.35),
+      color: [0.62, 0.68, 0.76],
+    },
+    rim: {
+      direction: dir(0.18, 0.52, -0.83),
+      color: [1.10, 1.16, 1.26],
+    },
+    hemisphereSky: [0.52, 0.56, 0.64],
+    hemisphereGround: [0.24, 0.24, 0.26],
+    floorColor: [0.34, 0.35, 0.37],
+    floorRoughness: 0.74,
+    shadowStrength: 0.62,
+    envMapPath: 'envs/industrial.jpg',
+  },
+
+  forest: {
+    id: 'forest',
+    name: 'Sunlit Forest',
+    description:
+      '360° dappled woodland clearing with filtered sunlight and soft natural green foliage bounce.',
+    backgroundTop: [0.44, 0.56, 0.42],
+    backgroundBottom: [0.22, 0.27, 0.18],
+    exposure: 1.0,
+    key: {
+      direction: dir(-0.48, 0.66, 0.58),
+      color: [2.35, 2.28, 1.98],
+    },
+    fill: {
+      direction: dir(0.60, 0.35, -0.45),
+      color: [0.55, 0.72, 0.56],
+    },
+    rim: {
+      direction: dir(0.10, 0.55, -0.83),
+      color: [0.95, 1.04, 0.82],
+    },
+    hemisphereSky: [0.48, 0.60, 0.52],
+    hemisphereGround: [0.26, 0.32, 0.19],
+    floorColor: [0.28, 0.32, 0.20],
+    floorRoughness: 0.85,
+    shadowStrength: 0.58,
+    envMapPath: 'envs/forest.jpg',
+  },
+
+  courtyard: {
+    id: 'courtyard',
+    name: 'Stone Courtyard',
+    description:
+      '360° open-air stone courtyard with bright architectural daylight and warm sandstone bounce.',
+    backgroundTop: [0.64, 0.72, 0.82],
+    backgroundBottom: [0.46, 0.42, 0.36],
+    exposure: 1.0,
+    key: {
+      direction: dir(-0.52, 0.64, 0.56),
+      color: [2.45, 2.34, 2.14],
+    },
+    fill: {
+      direction: dir(0.62, 0.40, 0.32),
+      color: [0.76, 0.82, 0.94],
+    },
+    rim: {
+      direction: dir(0.14, 0.48, -0.86),
+      color: [1.05, 0.98, 0.88],
+    },
+    hemisphereSky: [0.56, 0.64, 0.78],
+    hemisphereGround: [0.42, 0.37, 0.31],
+    floorColor: [0.50, 0.46, 0.40],
+    floorRoughness: 0.78,
+    shadowStrength: 0.55,
+    envMapPath: 'envs/courtyard.jpg',
   },
 };
 
@@ -408,7 +530,7 @@ export function packStudioUniforms(
   out[60] = finish.roughness;
   out[61] = finish.subsurface;
   out[62] = finish.clearcoat;
-  out[63] = 0;
+  out[63] = scene.envMapPath ? 1 : 0;
 
   return out;
 }
