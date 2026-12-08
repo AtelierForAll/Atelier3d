@@ -3,6 +3,13 @@ import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
 import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
 import type { NedoSolver } from './NedoSolver';
+import {
+  getFigureColor,
+  packStudioUniforms,
+  STUDIO_UNIFORM_BYTES,
+  type FigureFinishId,
+  type StudioSceneId,
+} from './studioScenes';
 
 export type Viewport3DTool = 'orbit' | 'grab';
 
@@ -65,16 +72,36 @@ export class Viewport3D {
   readonly device: GPUDevice;
   readonly canvas: HTMLCanvasElement;
   private context: GPUCanvasContext;
-  private clothPipeline: GPURenderPipeline;
-  private staticPipeline: GPURenderPipeline;
   private camBuf: GPUBuffer;
+  private studioBuf: GPUBuffer;
   private boneMatsBuf: GPUBuffer;
   private avatarVB: GPUBuffer | null = null;
   private avatarIB: GPUBuffer | null = null;
   private avatarIndexCount = 0;
-  private formBG0: GPUBindGroup;
-  private formBG1: GPUBindGroup;
+
+  // Pipelines
+  private clothPipeline: GPURenderPipeline;
+  private staticPipeline: GPURenderPipeline;
+  private backdropPipeline: GPURenderPipeline;
+  private floorPipeline: GPURenderPipeline;
+  private shadowClothPipeline: GPURenderPipeline;
+  private shadowStaticPipeline: GPURenderPipeline;
+
+  // Bind group layouts (explicit, so unused bindings never trigger validation errors)
+  private bglCloth0: GPUBindGroupLayout;
+  private bglShadowCloth0: GPUBindGroupLayout;
+
+  // Bind groups
+  private sceneBG: GPUBindGroup; // group 0 for backdrop, floor, static
+  private formBG1: GPUBindGroup; // group 1 (bone matrices) for static
+  private shadowStaticBG: GPUBindGroup;
   private clothBG: GPUBindGroup | null = null;
+  private shadowClothBG: GPUBindGroup | null = null;
+
+  // Shadow map
+  private shadowTex: GPUTexture;
+  private shadowSampler: GPUSampler;
+
   private depthTex: GPUTexture | null = null;
   private boundSolver: NedoSolver | null = null;
 
@@ -83,6 +110,9 @@ export class Viewport3D {
   dist = 2.15;
   targetY = -0.14;
   avatarGender: AvatarGender = 'female';
+  sceneId: StudioSceneId = 'daylight-loft';
+  figureFinish: FigureFinishId = 'bisque';
+  floorY = -0.97;
   showDressForm = true;
   turntable = false;
   heatmapMode = false;
@@ -111,38 +141,171 @@ export class Viewport3D {
     ctx.configure({ device, format, alphaMode: 'opaque' });
 
     const mod = device.createShaderModule({ label: 'atelier_render', code: renderWgsl });
-    this.clothPipeline = device.createRenderPipeline({
-      label: 'cloth_render',
-      layout: 'auto',
-      vertex: { module: mod, entryPoint: 'cloth_vs' },
-      fragment: { module: mod, entryPoint: 'cloth_fs', targets: [{ format }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+
+    // ---------------------------------------------------------------------
+    // Explicit bind group layouts.
+    //
+    // With `layout: 'auto'` a pipeline only exposes the bindings its shaders
+    // statically reference, which makes it impossible to share bind groups
+    // between the backdrop / floor / avatar pipelines. Explicit layouts are
+    // allowed to declare bindings the shader does not use, so a single bind
+    // group covers every pipeline that shares a slot.
+    // ---------------------------------------------------------------------
+    const visAll = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+
+    const sceneEntries = (): GPUBindGroupLayoutEntry[] => [
+      { binding: 0, visibility: visAll, buffer: { type: 'uniform' } }, // cam
+      { binding: 1, visibility: visAll, buffer: { type: 'uniform' } }, // studio
+      { binding: 2, visibility: visAll, texture: { sampleType: 'depth' } }, // shadow_map
+      { binding: 3, visibility: visAll, sampler: { type: 'comparison' } }, // shadow_sampler
+    ];
+    const clothStorageEntries = (): GPUBindGroupLayoutEntry[] => [
+      { binding: 4, visibility: visAll, buffer: { type: 'read-only-storage' } }, // positions
+      { binding: 5, visibility: visAll, buffer: { type: 'read-only-storage' } }, // uvs
+      { binding: 6, visibility: visAll, buffer: { type: 'read-only-storage' } }, // vert_colors
+      { binding: 7, visibility: visAll, buffer: { type: 'read-only-storage' } }, // vert_normals
+    ];
+
+    this.bglCloth0 = device.createBindGroupLayout({
+      label: 'scene_bgl_cloth0',
+      entries: [...sceneEntries(), ...clothStorageEntries()],
+    });
+    // Shadow passes cannot bind the shadow map they are rendering into, so
+    // these layouts only include cam/studio (plus the cloth storage buffer).
+    this.bglShadowCloth0 = device.createBindGroupLayout({
+      label: 'scene_bgl_shadow_cloth0',
+      entries: [
+        { binding: 0, visibility: visAll, buffer: { type: 'uniform' } }, // cam
+        { binding: 1, visibility: visAll, buffer: { type: 'uniform' } }, // studio (holds light matrix)
+        { binding: 4, visibility: visAll, buffer: { type: 'read-only-storage' } }, // positions
+      ],
+    });
+    const bglMain0 = device.createBindGroupLayout({
+      label: 'scene_bgl_main0',
+      entries: sceneEntries(),
+    });
+    const bglBones1 = device.createBindGroupLayout({
+      label: 'scene_bgl_bones1',
+      entries: [{ binding: 0, visibility: visAll, buffer: { type: 'read-only-storage' } }],
+    });
+    const bglShadowStatic0 = device.createBindGroupLayout({
+      label: 'scene_bgl_shadow_static0',
+      entries: [
+        { binding: 0, visibility: visAll, buffer: { type: 'uniform' } }, // cam
+        { binding: 1, visibility: visAll, buffer: { type: 'uniform' } }, // studio
+      ],
     });
 
+    const mainLayout = device.createPipelineLayout({ label: 'studio_main_layout', bindGroupLayouts: [bglMain0] });
+    const formLayout = device.createPipelineLayout({ label: 'studio_form_layout', bindGroupLayouts: [bglMain0, bglBones1] });
+    const clothLayout = device.createPipelineLayout({ label: 'studio_cloth_layout', bindGroupLayouts: [this.bglCloth0] });
+    const shadowClothLayout = device.createPipelineLayout({ label: 'studio_shadow_cloth_layout', bindGroupLayouts: [this.bglShadowCloth0] });
+    const shadowStaticLayout = device.createPipelineLayout({ label: 'studio_shadow_static_layout', bindGroupLayouts: [bglShadowStatic0, bglBones1] });
+
+    const skinnedBuffers: GPUVertexBufferLayout = {
+      arrayStride: SKINNED_VERTEX_STRIDE,
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: 'float32x3' },
+        { shaderLocation: 1, offset: 12, format: 'float32x3' },
+        { shaderLocation: 2, offset: 24, format: 'uint8x4' },
+        { shaderLocation: 3, offset: 28, format: 'float32x4' },
+      ],
+    };
+
+    // --- Studio backdrop (full-screen 3 verts, depth always / no depth write) ---
+    this.backdropPipeline = device.createRenderPipeline({
+      label: 'studio_backdrop',
+      layout: mainLayout,
+      vertex: { module: mod, entryPoint: 'backdrop_vs' },
+      fragment: { module: mod, entryPoint: 'backdrop_fs', targets: [{ format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+    });
+
+    // --- Floor (6 verts, alpha blended, no depth write) ---
+    this.floorPipeline = device.createRenderPipeline({
+      label: 'studio_floor',
+      layout: mainLayout,
+      vertex: { module: mod, entryPoint: 'floor_vs' },
+      fragment: {
+        module: mod,
+        entryPoint: 'floor_fs',
+        targets: [{
+          format,
+          blend: {
+            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+          },
+        }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less' },
+    });
+
+    // --- Avatar (skinned, depth-writing) ---
     this.staticPipeline = device.createRenderPipeline({
       label: 'form_render',
-      layout: 'auto',
+      layout: formLayout,
       vertex: {
         module: mod,
         entryPoint: 'static_vs',
-        buffers: [{
-          arrayStride: SKINNED_VERTEX_STRIDE,
-          attributes: [
-            { shaderLocation: 0, offset: 0, format: 'float32x3' },
-            { shaderLocation: 1, offset: 12, format: 'float32x3' },
-            { shaderLocation: 2, offset: 24, format: 'uint8x4' },
-            { shaderLocation: 3, offset: 28, format: 'float32x4' },
-          ],
-        }],
+        buffers: [skinnedBuffers],
       },
       fragment: { module: mod, entryPoint: 'static_fs', targets: [{ format }] },
       primitive: { topology: 'triangle-list', cullMode: 'back' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
     });
 
+    // --- Cloth (storage-buffer driven, depth-writing) ---
+    this.clothPipeline = device.createRenderPipeline({
+      label: 'cloth_render',
+      layout: clothLayout,
+      vertex: { module: mod, entryPoint: 'cloth_vs' },
+      fragment: { module: mod, entryPoint: 'cloth_fs', targets: [{ format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+    });
+
+    // --- Shadow passes (depth-only, no fragment stage) ---
+    this.shadowClothPipeline = device.createRenderPipeline({
+      label: 'shadow_cloth',
+      layout: shadowClothLayout,
+      vertex: { module: mod, entryPoint: 'shadow_cloth_vs' },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: {
+        format: 'depth32float',
+        depthWriteEnabled: true,
+        depthCompare: 'less',
+        depthBias: 2,
+        depthBiasSlopeScale: 2,
+      },
+    });
+
+    this.shadowStaticPipeline = device.createRenderPipeline({
+      label: 'shadow_static',
+      layout: shadowStaticLayout,
+      vertex: {
+        module: mod,
+        entryPoint: 'shadow_static_vs',
+        buffers: [skinnedBuffers],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'back' },
+      depthStencil: {
+        format: 'depth32float',
+        depthWriteEnabled: true,
+        depthCompare: 'less',
+        depthBias: 2,
+        depthBiasSlopeScale: 2,
+      },
+    });
+
     this.camBuf = device.createBuffer({
-      size: 96, // mat4 (64) + 2 * vec4 (32)
+      size: 96, // mat4 (64) + eye_pos (16) + color/heatmap (16)
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.studioBuf = device.createBuffer({
+      label: 'studio_uniforms',
+      size: STUDIO_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
@@ -160,13 +323,43 @@ export class Viewport3D {
     });
     device.queue.writeBuffer(this.boneMatsBuf, 0, initBones);
 
-    this.formBG0 = device.createBindGroup({
-      layout: this.staticPipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: this.camBuf } }],
+    // 1024x1024 depth-only shadow map + comparison sampler.
+    this.shadowTex = device.createTexture({
+      label: 'shadow_map',
+      size: [1024, 1024],
+      format: 'depth32float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.shadowSampler = device.createSampler({
+      label: 'shadow_sampler',
+      compare: 'less-equal',
+      magFilter: 'linear',
+      minFilter: 'linear',
+    });
+
+    const shadowView = this.shadowTex.createView();
+    this.sceneBG = device.createBindGroup({
+      label: 'scene_main_bg',
+      layout: bglMain0,
+      entries: [
+        { binding: 0, resource: { buffer: this.camBuf } },
+        { binding: 1, resource: { buffer: this.studioBuf } },
+        { binding: 2, resource: shadowView },
+        { binding: 3, resource: this.shadowSampler },
+      ],
     });
     this.formBG1 = device.createBindGroup({
-      layout: this.staticPipeline.getBindGroupLayout(1),
+      label: 'form_bones_bg',
+      layout: bglBones1,
       entries: [{ binding: 0, resource: { buffer: this.boneMatsBuf } }],
+    });
+    this.shadowStaticBG = device.createBindGroup({
+      label: 'shadow_static_bg',
+      layout: bglShadowStatic0,
+      entries: [
+        { binding: 0, resource: { buffer: this.camBuf } },
+        { binding: 1, resource: { buffer: this.studioBuf } },
+      ],
     });
 
     this._attachControls();
@@ -448,14 +641,28 @@ export class Viewport3D {
 
   bindSolver(solver: NedoSolver): void {
     this.boundSolver = solver;
+    const shadowView = this.shadowTex.createView();
     this.clothBG = this.device.createBindGroup({
-      layout: this.clothPipeline.getBindGroupLayout(0),
+      label: 'cloth_main_bg',
+      layout: this.bglCloth0,
       entries: [
         { binding: 0, resource: { buffer: this.camBuf } },
-        { binding: 1, resource: { buffer: solver.posBuf } },
-        { binding: 2, resource: { buffer: solver.uvBuf } },
-        { binding: 3, resource: { buffer: solver.colorBuf } },
-        { binding: 4, resource: { buffer: solver.normalBuf } },
+        { binding: 1, resource: { buffer: this.studioBuf } },
+        { binding: 2, resource: shadowView },
+        { binding: 3, resource: this.shadowSampler },
+        { binding: 4, resource: { buffer: solver.posBuf } },
+        { binding: 5, resource: { buffer: solver.uvBuf } },
+        { binding: 6, resource: { buffer: solver.colorBuf } },
+        { binding: 7, resource: { buffer: solver.normalBuf } },
+      ],
+    });
+    this.shadowClothBG = this.device.createBindGroup({
+      label: 'cloth_shadow_bg',
+      layout: this.bglShadowCloth0,
+      entries: [
+        { binding: 0, resource: { buffer: this.camBuf } },
+        { binding: 1, resource: { buffer: this.studioBuf } },
+        { binding: 4, resource: { buffer: solver.posBuf } },
       ],
     });
   }
@@ -491,13 +698,61 @@ export class Viewport3D {
     const view = mat4LookAt(eye, [0, this.targetY, 0], [0, 1, 0]);
     const vp = mat4Mul(proj, view);
 
+    const figureColor = getFigureColor(this.figureFinish);
     const camData = new Float32Array(24);
     camData.set(vp, 0);
     camData.set([eye[0], eye[1], eye[2], 1.0], 16);
-    camData.set([0.78, 0.72, 0.64, this.heatmapMode ? 1.0 : 0.0], 20);
+    camData.set(
+      [figureColor[0], figureColor[1], figureColor[2], this.heatmapMode ? 1.0 : 0.0],
+      20,
+    );
     this.device.queue.writeBuffer(this.camBuf, 0, camData);
 
+    const studioData = packStudioUniforms(this.sceneId, this.figureFinish, this.floorY);
+    this.device.queue.writeBuffer(
+      this.studioBuf,
+      0,
+      studioData.buffer as ArrayBuffer,
+      studioData.byteOffset,
+      studioData.byteLength,
+    );
+
+    // ------------------------------------------------------------------
+    // 1) Shadow map pass (depth-only, 1024x1024 depth32float)
+    // ------------------------------------------------------------------
+    const shadowPass = encoder.beginRenderPass({
+      label: 'shadow_pass',
+      colorAttachments: [],
+      depthStencilAttachment: {
+        view: this.shadowTex.createView(),
+        depthClearValue: 1.0,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'store',
+      },
+    });
+
+    if (this.showDressForm && this.avatarVB && this.avatarIB) {
+      shadowPass.setPipeline(this.shadowStaticPipeline);
+      shadowPass.setBindGroup(0, this.shadowStaticBG);
+      shadowPass.setBindGroup(1, this.formBG1);
+      shadowPass.setVertexBuffer(0, this.avatarVB);
+      shadowPass.setIndexBuffer(this.avatarIB, 'uint32');
+      shadowPass.drawIndexed(this.avatarIndexCount);
+    }
+
+    if (solver && this.shadowClothBG) {
+      shadowPass.setPipeline(this.shadowClothPipeline);
+      shadowPass.setBindGroup(0, this.shadowClothBG);
+      shadowPass.setIndexBuffer(solver.indexBuf, 'uint32');
+      shadowPass.drawIndexed(solver.numFaces * 3);
+    }
+    shadowPass.end();
+
+    // ------------------------------------------------------------------
+    // 2) Main studio pass: backdrop, floor, avatar, cloth
+    // ------------------------------------------------------------------
     const rpass = encoder.beginRenderPass({
+      label: 'studio_main_pass',
       colorAttachments: [{
         view: this.context.getCurrentTexture().createView(),
         clearValue: { r: 0.08, g: 0.085, b: 0.105, a: 1.0 },
@@ -512,9 +767,19 @@ export class Viewport3D {
       },
     });
 
+    // Studio backdrop (full-screen triangle, no depth)
+    rpass.setPipeline(this.backdropPipeline);
+    rpass.setBindGroup(0, this.sceneBG);
+    rpass.draw(3);
+
+    // Floor plane (alpha blended over the backdrop)
+    rpass.setPipeline(this.floorPipeline);
+    rpass.setBindGroup(0, this.sceneBG);
+    rpass.draw(6);
+
     if (this.showDressForm && this.avatarVB && this.avatarIB) {
       rpass.setPipeline(this.staticPipeline);
-      rpass.setBindGroup(0, this.formBG0);
+      rpass.setBindGroup(0, this.sceneBG);
       rpass.setBindGroup(1, this.formBG1);
       rpass.setVertexBuffer(0, this.avatarVB);
       rpass.setIndexBuffer(this.avatarIB, 'uint32');

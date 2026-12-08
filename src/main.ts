@@ -14,6 +14,7 @@ import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
+import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject } from './project/storage';
 
 interface GarmentTab {
@@ -210,7 +211,7 @@ async function main(): Promise<void> {
         showError(`WebGPU error: ${e.error?.message ?? String(e.error)}`);
       });
 
-      const q = '?v=0.2.3';
+      const q = '?v=0.3.0';
       const [weightsBuf, physics, common, reduce, encode, update, scale, apply, renderCode, femaleAv, maleAv] = await Promise.all([
         fetch(`${base}weights.bin${q}`).then((r) => r.arrayBuffer()),
         fetchText(`${base}shaders/physics.wgsl${q}`),
@@ -280,6 +281,14 @@ async function main(): Promise<void> {
     return [s.bust, s.waist, s.hip, s.height];
   }
 
+  // Keep the studio floor aligned with the (scaled) avatar feet whenever the
+  // avatar gender or body measurements change.
+  function syncStudioFloor(): void {
+    if (!viewport || !avatars) return;
+    const av = avatars[avatarGender];
+    viewport.floorY = av.mesh.floorY * currentBodyScales()[3];
+  }
+
   const simToggleBtn = document.getElementById('btn-sim-toggle')!;
   const arrangeBtn = document.getElementById('btn-sim-arrange')!;
   function setSimPaused(paused: boolean): void {
@@ -304,6 +313,7 @@ async function main(): Promise<void> {
       solver?.destroy();
       solver = new NedoSolver(device, shaders, weightsF32, mesh, av.sdf);
       const sc = currentBodyScales();
+      viewport.floorY = av.mesh.floorY * sc[3];
       const restSkin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
       viewport.updateBoneMatrices(restSkin.skinMatrices);
       solver.updateLimbCapsules(restSkin.limbCapsules);
@@ -401,6 +411,7 @@ async function main(): Promise<void> {
     measurementsByGender[avatarGender] = { ...measurements };
     avatarSelect.value = viewport?.showDressForm === false ? 'hidden' : avatarGender;
     viewport?.rebuildAvatarMesh(avatarGender, measurements);
+    syncStudioFloor();
     syncUI();
     scheduleAutosave();
     requestAnimationFrame(() => editor2d.fitToView());
@@ -479,6 +490,7 @@ async function main(): Promise<void> {
       measurementsByGender[avatarGender] = { ...next };
       getProject().measurements = next;
       viewport?.rebuildAvatarMesh(avatarGender, measurements);
+      syncStudioFloor();
       avatarPanel.render(avatarGender, measurements);
       scheduleAutosave();
     },
@@ -487,6 +499,7 @@ async function main(): Promise<void> {
       measurementsByGender[avatarGender] = { ...measurements };
       getProject().measurements = measurements;
       viewport?.rebuildAvatarMesh(avatarGender, measurements);
+      syncStudioFloor();
       avatarPanel.render(avatarGender, measurements);
       scheduleAutosave();
     },
@@ -862,10 +875,23 @@ async function main(): Promise<void> {
       }
       viewport.rebuildAvatarMesh(avatarGender, measurements);
       viewport.showDressForm = true;
+      syncStudioFloor();
       avatarPanel.render(avatarGender, measurements);
       scheduleAutosave();
       if (changedGender) rebuildSimulation();
     }
+  });
+
+  // Studio scene & figure finish selectors
+  const sceneSelect = document.getElementById('scene-select') as HTMLSelectElement | null;
+  const figureSelect = document.getElementById('figure-select') as HTMLSelectElement | null;
+  sceneSelect?.addEventListener('change', () => {
+    closeMenus();
+    if (viewport) viewport.sceneId = sceneSelect.value as StudioSceneId;
+  });
+  figureSelect?.addEventListener('change', () => {
+    closeMenus();
+    if (viewport) viewport.figureFinish = figureSelect.value as FigureFinishId;
   });
 
   const meshCmInput = document.getElementById('inp-mesh-cm') as HTMLInputElement;
@@ -943,6 +969,8 @@ async function main(): Promise<void> {
 
     if (device && viewport && avatars) {
       const av = avatars[avatarGender];
+      const sc = currentBodyScales();
+      viewport.floorY = av.mesh.floorY * sc[3];
       const skin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
       viewport.updateBoneMatrices(skin.skinMatrices);
 
@@ -950,7 +978,6 @@ async function main(): Promise<void> {
       if (solver && !simPaused) {
         const sewT = Math.min(1.0, (simStepsSinceReset + 1) / 35);
         const gravScale = 0.2 + 0.8 * Math.min(1.0, Math.max(0.0, (simStepsSinceReset - 12) / 30));
-        const sc = currentBodyScales();
         const g = viewport.grab;
         solver.updateLimbCapsules(skin.limbCapsules);
         solver.updateSimParams({
