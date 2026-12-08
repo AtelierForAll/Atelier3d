@@ -211,7 +211,7 @@ async function main(): Promise<void> {
         showError(`WebGPU error: ${e.error?.message ?? String(e.error)}`);
       });
 
-      const q = '?v=0.3.1';
+      const q = '?v=0.3.2';
       const [weightsBuf, physics, common, reduce, encode, update, scale, apply, renderCode, femaleAv, maleAv] = await Promise.all([
         fetch(`${base}weights.bin${q}`).then((r) => r.arrayBuffer()),
         fetchText(`${base}shaders/physics.wgsl${q}`),
@@ -887,11 +887,7 @@ async function main(): Promise<void> {
   const figureSelect = document.getElementById('figure-select') as HTMLSelectElement | null;
   sceneSelect?.addEventListener('change', () => {
     closeMenus();
-    if (!viewport) return;
-    viewport.setScene(sceneSelect.value as StudioSceneId, base).catch((err) => {
-      console.error('Environment load error:', err);
-      showError(`Environment load error: ${err instanceof Error ? err.message : String(err)}`);
-    });
+    if (viewport) viewport.sceneId = sceneSelect.value as StudioSceneId;
   });
   figureSelect?.addEventListener('change', () => {
     closeMenus();

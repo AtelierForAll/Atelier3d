@@ -6,7 +6,6 @@ import type { NedoSolver } from './NedoSolver';
 import {
   getFigureColor,
   packStudioUniforms,
-  STUDIO_SCENES,
   STUDIO_UNIFORM_BYTES,
   type FigureFinishId,
   type StudioSceneId,
@@ -69,49 +68,6 @@ function mat4Mul(a: Float32Array, b: Float32Array): Float32Array {
   return out;
 }
 
-function mat4Invert(m: Float32Array): Float32Array {
-  const out = new Float32Array(16);
-  const a00 = m[0]!, a01 = m[1]!, a02 = m[2]!, a03 = m[3]!;
-  const a10 = m[4]!, a11 = m[5]!, a12 = m[6]!, a13 = m[7]!;
-  const a20 = m[8]!, a21 = m[9]!, a22 = m[10]!, a23 = m[11]!;
-  const a30 = m[12]!, a31 = m[13]!, a32 = m[14]!, a33 = m[15]!;
-  const b00 = a00 * a11 - a01 * a10;
-  const b01 = a00 * a12 - a02 * a10;
-  const b02 = a00 * a13 - a03 * a10;
-  const b03 = a01 * a12 - a02 * a11;
-  const b04 = a01 * a13 - a03 * a11;
-  const b05 = a02 * a13 - a03 * a12;
-  const b06 = a20 * a31 - a21 * a30;
-  const b07 = a20 * a32 - a22 * a30;
-  const b08 = a20 * a33 - a23 * a30;
-  const b09 = a21 * a32 - a22 * a31;
-  const b10 = a21 * a33 - a23 * a31;
-  const b11 = a22 * a33 - a23 * a32;
-  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-  if (Math.abs(det) < 1e-12) {
-    out[0] = 1; out[5] = 1; out[10] = 1; out[15] = 1;
-    return out;
-  }
-  det = 1.0 / det;
-  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
-  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
-  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
-  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
-  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
-  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
-  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
-  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
-  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
-  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
-  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
-  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
-  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
-  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
-  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
-  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
-  return out;
-}
-
 export class Viewport3D {
   readonly device: GPUDevice;
   readonly canvas: HTMLCanvasElement;
@@ -134,15 +90,10 @@ export class Viewport3D {
   // Bind group layouts (explicit, so unused bindings never trigger validation errors)
   private bglCloth0: GPUBindGroupLayout;
   private bglShadowCloth0: GPUBindGroupLayout;
-  private bglEnv2: GPUBindGroupLayout;
 
   // Bind groups
   private sceneBG: GPUBindGroup; // group 0 for backdrop, floor, static
   private formBG1: GPUBindGroup; // group 1 (bone matrices) for static
-  private envBG: GPUBindGroup; // group 2 (360 env panorama)
-  private envSampler: GPUSampler;
-  private envFallbackTex: GPUTexture;
-  private envCache = new Map<string, GPUTexture>();
   private shadowStaticBG: GPUBindGroup;
   private clothBG: GPUBindGroup | null = null;
   private shadowClothBG: GPUBindGroup | null = null;
@@ -244,17 +195,10 @@ export class Viewport3D {
         { binding: 1, visibility: visAll, buffer: { type: 'uniform' } }, // studio
       ],
     });
-    this.bglEnv2 = device.createBindGroupLayout({
-      label: 'scene_bgl_env2',
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
-      ],
-    });
 
-    const mainLayout = device.createPipelineLayout({ label: 'studio_main_layout', bindGroupLayouts: [bglMain0, bglBones1, this.bglEnv2] });
-    const formLayout = device.createPipelineLayout({ label: 'studio_form_layout', bindGroupLayouts: [bglMain0, bglBones1, this.bglEnv2] });
-    const clothLayout = device.createPipelineLayout({ label: 'studio_cloth_layout', bindGroupLayouts: [this.bglCloth0, bglBones1, this.bglEnv2] });
+    const mainLayout = device.createPipelineLayout({ label: 'studio_main_layout', bindGroupLayouts: [bglMain0] });
+    const formLayout = device.createPipelineLayout({ label: 'studio_form_layout', bindGroupLayouts: [bglMain0, bglBones1] });
+    const clothLayout = device.createPipelineLayout({ label: 'studio_cloth_layout', bindGroupLayouts: [this.bglCloth0] });
     const shadowClothLayout = device.createPipelineLayout({ label: 'studio_shadow_cloth_layout', bindGroupLayouts: [this.bglShadowCloth0] });
     const shadowStaticLayout = device.createPipelineLayout({ label: 'studio_shadow_static_layout', bindGroupLayouts: [bglShadowStatic0, bglBones1] });
 
@@ -356,7 +300,7 @@ export class Viewport3D {
     });
 
     this.camBuf = device.createBuffer({
-      size: 160, // view_proj (64) + inv_view_proj (64) + eye_pos (16) + color/heatmap (16)
+      size: 96, // mat4 (64) + eye_pos (16) + color/heatmap (16)
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.studioBuf = device.createBuffer({
@@ -393,34 +337,6 @@ export class Viewport3D {
       minFilter: 'linear',
     });
 
-    this.envSampler = device.createSampler({
-      label: 'env_panorama_sampler',
-      magFilter: 'linear',
-      minFilter: 'linear',
-      addressModeU: 'repeat',
-      addressModeV: 'clamp-to-edge',
-    });
-    this.envFallbackTex = device.createTexture({
-      label: 'env_fallback_1x1',
-      size: [1, 1],
-      format: 'rgba8unorm',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-    });
-    device.queue.writeTexture(
-      { texture: this.envFallbackTex },
-      new Uint8Array([128, 128, 128, 255]),
-      { bytesPerRow: 4 },
-      [1, 1],
-    );
-    this.envBG = device.createBindGroup({
-      label: 'env_bg_fallback',
-      layout: this.bglEnv2,
-      entries: [
-        { binding: 0, resource: this.envFallbackTex.createView() },
-        { binding: 1, resource: this.envSampler },
-      ],
-    });
-
     const shadowView = this.shadowTex.createView();
     this.sceneBG = device.createBindGroup({
       label: 'scene_main_bg',
@@ -447,58 +363,6 @@ export class Viewport3D {
     });
 
     this._attachControls();
-  }
-
-  async setScene(sceneId: StudioSceneId, baseUrl: string): Promise<void> {
-    this.sceneId = sceneId;
-    const cfg = STUDIO_SCENES[sceneId];
-    if (!cfg.envMapPath) {
-      this.envBG = this.device.createBindGroup({
-        label: 'env_bg_fallback',
-        layout: this.bglEnv2,
-        entries: [
-          { binding: 0, resource: this.envFallbackTex.createView() },
-          { binding: 1, resource: this.envSampler },
-        ],
-      });
-      return;
-    }
-
-    const url = `${baseUrl}${cfg.envMapPath}`;
-    let tex = this.envCache.get(url);
-    if (!tex) {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Failed to fetch environment ${url} (${res.status})`);
-      const blob = await res.blob();
-      const bmp = await createImageBitmap(blob);
-      tex = this.device.createTexture({
-        label: `env_${sceneId}`,
-        size: [bmp.width, bmp.height],
-        format: 'rgba8unorm',
-        usage:
-          GPUTextureUsage.TEXTURE_BINDING |
-          GPUTextureUsage.COPY_DST |
-          GPUTextureUsage.RENDER_ATTACHMENT,
-      });
-      this.device.queue.copyExternalImageToTexture(
-        { source: bmp },
-        { texture: tex },
-        [bmp.width, bmp.height],
-      );
-      bmp.close();
-      this.envCache.set(url, tex);
-    }
-
-    if (this.sceneId === sceneId) {
-      this.envBG = this.device.createBindGroup({
-        label: `env_bg_${sceneId}`,
-        layout: this.bglEnv2,
-        entries: [
-          { binding: 0, resource: tex.createView() },
-          { binding: 1, resource: this.envSampler },
-        ],
-      });
-    }
   }
 
   private loadedMeshes: Partial<Record<AvatarGender, LoadedAvatarMesh>> = {};
@@ -833,16 +697,14 @@ export class Viewport3D {
     const proj = mat4Perspective(Math.PI / 4, this.canvas.width / this.canvas.height, 0.02, 20.0);
     const view = mat4LookAt(eye, [0, this.targetY, 0], [0, 1, 0]);
     const vp = mat4Mul(proj, view);
-    const invVp = mat4Invert(vp);
 
     const figureColor = getFigureColor(this.figureFinish);
-    const camData = new Float32Array(40);
+    const camData = new Float32Array(24);
     camData.set(vp, 0);
-    camData.set(invVp, 16);
-    camData.set([eye[0], eye[1], eye[2], 1.0], 32);
+    camData.set([eye[0], eye[1], eye[2], 1.0], 16);
     camData.set(
       [figureColor[0], figureColor[1], figureColor[2], this.heatmapMode ? 1.0 : 0.0],
-      36,
+      20,
     );
     this.device.queue.writeBuffer(this.camBuf, 0, camData);
 
@@ -905,25 +767,20 @@ export class Viewport3D {
       },
     });
 
-    // Studio backdrop (full-screen triangle, 360 env or gradient)
+    // Studio backdrop (full-screen triangle, no depth)
     rpass.setPipeline(this.backdropPipeline);
     rpass.setBindGroup(0, this.sceneBG);
-    rpass.setBindGroup(1, this.formBG1);
-    rpass.setBindGroup(2, this.envBG);
     rpass.draw(3);
 
-    // Floor plane (alpha blended or transparent shadow-catcher)
+    // Floor plane (alpha blended over the backdrop)
     rpass.setPipeline(this.floorPipeline);
     rpass.setBindGroup(0, this.sceneBG);
-    rpass.setBindGroup(1, this.formBG1);
-    rpass.setBindGroup(2, this.envBG);
     rpass.draw(6);
 
     if (this.showDressForm && this.avatarVB && this.avatarIB) {
       rpass.setPipeline(this.staticPipeline);
       rpass.setBindGroup(0, this.sceneBG);
       rpass.setBindGroup(1, this.formBG1);
-      rpass.setBindGroup(2, this.envBG);
       rpass.setVertexBuffer(0, this.avatarVB);
       rpass.setIndexBuffer(this.avatarIB, 'uint32');
       rpass.drawIndexed(this.avatarIndexCount);
@@ -932,8 +789,6 @@ export class Viewport3D {
     if (solver && this.clothBG) {
       rpass.setPipeline(this.clothPipeline);
       rpass.setBindGroup(0, this.clothBG);
-      rpass.setBindGroup(1, this.formBG1);
-      rpass.setBindGroup(2, this.envBG);
       rpass.setIndexBuffer(solver.indexBuf, 'uint32');
       rpass.drawIndexed(solver.numFaces * 3);
     }

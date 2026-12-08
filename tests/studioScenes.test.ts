@@ -19,10 +19,6 @@ const SCENE_IDS: StudioSceneId[] = [
   'white-cyclorama',
   'golden-editorial',
   'dark-runway',
-  'home',
-  'industrial',
-  'forest',
-  'courtyard',
 ];
 
 const FINISH_IDS: FigureFinishId[] = ['bisque', 'porcelain', 'linen-form', 'warm-skin'];
