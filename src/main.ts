@@ -3,6 +3,7 @@
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
+import { exportPanelsToDxf, importDxfToPanels } from './pattern/dxfIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { DEFAULT_FABRICS } from './fabric/presets';
@@ -304,7 +305,7 @@ async function main(): Promise<void> {
     if (project.panels.length === 0) {
       solver?.destroy();
       solver = null;
-      statsEl.textContent = 'Empty pattern · Use Draw (P) or Import SVG';
+      statsEl.textContent = 'Empty pattern · Use Draw (P), Import SVG, or Import DXF';
       return;
     }
     try {
@@ -586,6 +587,40 @@ async function main(): Promise<void> {
     const project = getProject();
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(project.panels, 1.0));
+  });
+
+  const dxfInput = document.getElementById('dxf-file-input') as HTMLInputElement;
+  document.getElementById('mi-import-dxf')!.addEventListener('click', () => {
+    closeMenus();
+    dxfInput.click();
+  });
+  dxfInput.addEventListener('change', async () => {
+    const file = dxfInput.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const imported = importDxfToPanels(text, 'cotton-poplin');
+    if (imported.length > 0) {
+      const cleanName = file.name.replace(/\.dxf$/i, '') || 'Imported DXF';
+      openNewTab({
+        name: cleanName,
+        panels: imported,
+        seams: [],
+        fabrics: cloneDefaultFabrics(),
+        selectedPanelId: imported[0]!.id,
+        avatarGender,
+        measurements: { ...measurements },
+      });
+    } else {
+      showError('No closed pattern shapes found in that DXF file.');
+    }
+    dxfInput.value = '';
+  });
+
+  document.getElementById('mi-export-dxf')!.addEventListener('click', () => {
+    closeMenus();
+    const project = getProject();
+    const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    downloadText(`${slug || 'pattern'}.dxf`, exportPanelsToDxf(project.panels, 1.0), 'application/dxf');
   });
 
   // 1:1 Print Export (PDF) modal
